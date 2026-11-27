@@ -15,7 +15,7 @@ const MENU: { group: string; items: { href: string; label: string; ext?: boolean
   { group: '신제품', items: [
     { href: '/admin/plans', label: '시양산 투입 계획' },
     { href: '/admin/import', label: '계획·BOM 올리기' },
-    { href: '/', label: '불량 기록 (현장 화면)', ext: true },
+    { href: '/field', label: '불량 기록 (현장 화면)', ext: true },
     { href: '/admin/records', label: '점검 기록' },
   ] },
   { group: '기준정보', items: [

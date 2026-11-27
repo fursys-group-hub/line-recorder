@@ -41,7 +41,7 @@ function DoneContent() {
           </tbody>
         </table>
       </div>
-      <button onClick={()=>router.push('/')} className="w-full max-w-sm py-4 bg-green-800 text-white rounded-2xl text-base font-medium">다음 기록 입력</button>
+      <button onClick={()=>router.push('/field')} className="w-full max-w-sm py-4 bg-green-800 text-white rounded-2xl text-base font-medium">다음 기록 입력</button>
       <button onClick={()=>router.push('/history')} className="w-full max-w-sm py-3 mt-2 text-green-700 text-sm font-medium">오늘 기록 보기 →</button>
     </div>
   )
