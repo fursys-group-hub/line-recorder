@@ -53,7 +53,7 @@ export default function AdminPlans() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold text-gray-900">투입 계획 관리</h1>
+        <h1 className="text-xl font-semibold text-gray-900">시양산 투입 계획</h1>
         <div className="flex gap-2 text-xs">
           <span className="bg-blue-100 text-blue-700 px-2.5 py-1 rounded-full font-medium">진행중 {activeCount}</span>
           <span className="bg-green-100 text-green-700 px-2.5 py-1 rounded-full font-medium">100%↑ {over100Count}</span>

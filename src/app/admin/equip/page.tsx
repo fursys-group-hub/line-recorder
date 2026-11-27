@@ -4,7 +4,7 @@ import { api, f1, pct, Pill, Setup, Editor } from '../st/ui'
 
 const ymd = (s: string | null) => s ? `${s.slice(2, 4)}.${+s.slice(4, 6)}.${+s.slice(6, 8)}` : ''
 type Row = { wip_code: string; equip: string; wip_name: string | null; plant: string | null; excluded: boolean; last_date: string | null; erp_sec: number | null
-  st: { status: string | null; version_no: number | null; balances: { headcount: number; cycle_sec: number | null; status: string; stale: boolean }[] } | null }
+  st: { st_code: string; grouped: boolean; status: string | null; version_no: number | null; balances: { headcount: number; cycle_sec: number | null; status: string; stale: boolean }[] } | null }
 
 // 설비(가공라인)별 ST: 설비 고르기 / 공정·설비 글자 / 단품코드 로 찾기 → 재공별 ST 상태, 열기·등록
 export default function EquipPage() {
@@ -24,7 +24,11 @@ export default function EquipPage() {
     const r = await api(`/api/st/equip?${m}=${encodeURIComponent(v.trim())}`)
     setRows(r.rows ?? [])
   }
-  useEffect(() => { loadEquips() }, [])
+  useEffect(() => {
+    loadEquips()
+    const p = new URLSearchParams(window.location.search)   // 상단 통합 검색에서 들어올 때
+    for (const m of ['equip', 'q', 'product'] as const) { const v = p.get(m); if (v) { setMode(m); setVal(v); search(m, v); break } }
+  }, [])
   if (need) return <Setup onDone={() => { setNeed(false); loadEquips() }} />
 
   async function register(r: Row) {
@@ -76,14 +80,14 @@ export default function EquipPage() {
                       <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">{r.wip_code}{multi.has(r.wip_code) && <span className="text-amber-700" title="여러 설비를 거쳐요"> ⇄</span>}</td>
                       <td className="px-3 py-2">{r.wip_name}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{r.erp_sec != null ? f1(r.erp_sec) : '—'}</td>
-                      <td className="px-3 py-2">{r.st ? <Pill s={r.st.status ?? '측정'}>{r.st.status ?? '측정'}{r.st.version_no ? ` v${r.st.version_no}` : ''}</Pill> : <span className="text-xs text-red-600 font-medium">ST 없음</span>}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">{r.st ? <><Pill s={r.st.status ?? '측정'}>{r.st.status ?? '측정'}{r.st.version_no ? ` v${r.st.version_no}` : ''}</Pill>{r.st.grouped && <span className="text-xs text-gray-500" title="재공 묶음의 대표 재공 ST를 같이 써요"> 묶음 {r.st.st_code}</span>}</> : <span className="text-xs text-red-600 font-medium">ST 없음</span>}</td>
                       <td className="px-3 py-2 text-xs whitespace-nowrap">
                         {r.st?.balances.filter(b => b.status === '확정').map(b => <span key={b.headcount} className={`mr-2 ${b.stale ? 'text-amber-700' : 'text-green-700 font-medium'}`}>{b.headcount}인 C/T {f1(b.cycle_sec ?? 0)}초{b.stale ? ' (다시 확정)' : ''}</span>)}
                         {diff != null && <span className={Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : 'text-gray-500'}>ERP 대비 {pct(diff)}</span>}
                       </td>
                       <td className="px-3 py-2 text-xs text-gray-500">{ymd(r.last_date)}</td>
                       <td className="px-3 py-2 text-right">{r.st
-                        ? <button onClick={() => setEdit(r.wip_code)} className="text-xs border border-gray-300 rounded px-2 py-0.5">열기</button>
+                        ? <button onClick={() => setEdit(r.st!.st_code)} className="text-xs border border-gray-300 rounded px-2 py-0.5">열기</button>
                         : <button onClick={() => register(r)} className="text-xs border border-gray-300 rounded px-2 py-0.5">ST 등록</button>}</td>
                     </tr>)
                 })}

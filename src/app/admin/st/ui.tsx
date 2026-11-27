@@ -232,17 +232,22 @@ export function Records({ records }: { records: Rec[] }) {
 // ───────────────────────── 편집 (인원별 편성 · 요소작업 · 설정) ─────────────────────────
 export function Editor({ code, onClose }: { code: string; onClose: () => void }) {
   const [d, setD] = useState<any>(null)
-  const [tab, setTab] = useState<'bal' | 'els' | 'ai' | 'set' | 'rec'>('bal')
+  const [tab, setTabRaw] = useState<'bal' | 'els' | 'ai' | 'set' | 'rec'>('bal')
+  const [dirty, setDirty] = useState(false)   // 편성·요소작업·설정에 저장 안 한 변경이 있으면 닫거나 탭을 옮길 때 묻는다
+  const leave = () => !dirty || confirm('저장하지 않은 변경이 있어요. 버리고 넘어갈까요?')
+  const setTab = (t: typeof tab) => { if (t !== tab && leave()) { setDirty(false); setTabRaw(t) } }
+  const close = () => { if (leave()) onClose() }
   async function load() { setD(await api(`/api/st/${encodeURIComponent(code)}`)) }
   useEffect(() => { load() }, [code])
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex justify-end" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/40 z-50 flex justify-end" onClick={close}>
       <div className="bg-gray-50 w-full max-w-6xl h-full overflow-y-auto shadow-xl" onClick={e => e.stopPropagation()}>
         <div className="bg-white border-b px-5 py-3 flex items-center gap-3 sticky top-0 z-10">
           <b className="text-base">{d?.st?.name ?? code}</b>
           <span className="text-xs font-mono text-gray-400">{code}</span>
           {d?.st?.version && <Pill s={d.st.version.status}>{d.st.version.status} v{d.st.version.version_no}</Pill>}
-          <button onClick={onClose} className="ml-auto text-sm text-gray-500 hover:text-gray-900">닫기 ✕</button>
+          {dirty && <span className="text-xs text-amber-700">● 저장 안 된 변경</span>}
+          <button onClick={close} className="ml-auto text-sm text-gray-500 hover:text-gray-900">닫기 ✕</button>
         </div>
         <div className="px-5 pt-3 flex gap-1 text-sm flex-wrap">
           {([['bal', '인원별 편성'], ['els', '요소작업 (세분화·수정)'], ['ai', 'AI 영상 분석'], ['set', '단품 묶음·설정'], ['rec', '기록·이력']] as const).map(([k, l]) =>
@@ -250,10 +255,10 @@ export function Editor({ code, onClose }: { code: string; onClose: () => void })
         </div>
         <div className="p-5">
           {!d ? <p className="text-sm text-gray-400">불러오는 중…</p> : !d.ok ? <p className="text-sm text-red-500">{d.error}</p> : (
-            tab === 'bal' ? <Balancer st={d.st} onSaved={load} />
-              : tab === 'els' ? <ElementsEditor key={d.st.version?.version_id} st={d.st} onSaved={() => { load(); setTab('bal') }} />
+            tab === 'bal' ? <Balancer st={d.st} onSaved={load} onDirty={setDirty} />
+              : tab === 'els' ? <ElementsEditor key={d.st.version?.version_id} st={d.st} onDirty={setDirty} onSaved={() => { load(); setDirty(false); setTabRaw('bal') }} />
                 : tab === 'ai' ? <AiTab st={d.st} onApplied={load} />
-                : tab === 'set' ? <Settings st={d.st} onSaved={load} />
+                : tab === 'set' ? <Settings st={d.st} onSaved={load} onDirty={setDirty} />
                   : <div className="space-y-4"><Records records={d.records} />
                     <table className="w-full text-sm bg-white rounded-lg"><tbody>{d.versions.map((v: any) => (
                       <tr key={v.version_no} className="border-t border-gray-100"><td className="px-2 py-1.5">v{v.version_no}</td><td className="px-2 py-1.5"><Pill s={v.status} /></td>
@@ -266,7 +271,7 @@ export function Editor({ code, onClose }: { code: string; onClose: () => void })
 }
 
 /** 인원별 편성: 인원 고르기 → 자동 편성 → 요소작업을 작업자 사이로 옮기며 수정 → 초안 저장 / 확정 */
-function Balancer({ st, onSaved }: { st: St; onSaved: () => void }) {
+function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDirty: (d: boolean) => void }) {
   const els = st.elements
   const k = 1 + (st.allowance_pct || 0) / 100
   const auto = (m: number) => { const g = balance(els.map(e => e.sec), m); const a = Array(els.length).fill(1); g.forEach(([s, t], i) => { for (let j = s; j < t; j++) a[j] = i + 1 }); return a }
@@ -276,6 +281,9 @@ function Balancer({ st, onSaved }: { st: St; onSaved: () => void }) {
   const [note, setNote] = useState(() => st.balances.find(b => b.headcount === n)?.note ?? '')
   const [msg, setMsg] = useState('')
   useEffect(() => { setAssign(pickInit(n)); setNote(st.balances.find(b => b.headcount === n)?.note ?? ''); setMsg('') }, [n, st])
+  const isDirty = JSON.stringify(assign) !== JSON.stringify(pickInit(n)) || note !== (st.balances.find(b => b.headcount === n)?.note ?? '')
+  useEffect(() => { onDirty(isDirty) }, [isDirty])
+  useEffect(() => () => onDirty(false), [])
   if (!els.length) return <p className="text-sm text-gray-400">요소작업이 없어요. '요소작업' 탭에서 먼저 넣어 주세요.</p>
   const saved = st.balances.find(b => b.headcount === n)
   const nn = Math.min(n, els.length)
@@ -338,9 +346,13 @@ function Balancer({ st, onSaved }: { st: St; onSaved: () => void }) {
 }
 
 /** 요소작업 세분화·수정: 줄 추가·나누기·삭제·순서 바꾸기, 측정 회차 빼기 → 저장하면 새 버전 */
-function ElementsEditor({ st, onSaved }: { st: St; onSaved: () => void }) {
-  const [rows, setRows] = useState<El[]>(() => st.elements.map(e => ({ ...e, meas: [...(e.meas ?? [e.sec])], meas_excluded: [...(e.meas_excluded ?? [])] })))
+function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDirty: (d: boolean) => void }) {
+  const init = () => st.elements.map(e => ({ ...e, meas: [...(e.meas ?? [e.sec])], meas_excluded: [...(e.meas_excluded ?? [])] }))
+  const [rows, setRows] = useState<El[]>(init)
   const [reason, setReason] = useState(''); const [status, setStatus] = useState(st.version?.status ?? '측정'); const [msg, setMsg] = useState('')
+  const isDirty = JSON.stringify(rows) !== JSON.stringify(init()) || reason.trim() !== ''
+  useEffect(() => { onDirty(isDirty) }, [isDirty])
+  useEffect(() => () => onDirty(false), [])
   const upd = (i: number, p: Partial<El>) => setRows(r => r.map((x, j) => j === i ? { ...x, ...p } : x))
   const toggle = (i: number, m: number) => setRows(r => r.map((x, j) => {
     if (j !== i) return x
@@ -398,8 +410,13 @@ function ElementsEditor({ st, onSaved }: { st: St; onSaved: () => void }) {
   )
 }
 
-function Settings({ st, onSaved }: { st: St; onSaved: () => void }) {
-  const [f, setF] = useState({ name: st.name ?? '', product_codes: st.product_codes.join(', '), series: st.series.join(', '), line: st.line ?? '', video_url: st.video_url ?? '', allowance_pct: String(st.allowance_pct ?? 0), note: st.note ?? '' })
+function Settings({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDirty: (d: boolean) => void }) {
+  const init = () => ({ name: st.name ?? '', product_codes: st.product_codes.join(', '), series: st.series.join(', '), line: st.line ?? '', video_url: st.video_url ?? '', allowance_pct: String(st.allowance_pct ?? 0), note: st.note ?? '' })
+  const [f, setF] = useState(init)
+  useEffect(() => { setF(init()) }, [st])   // 저장 후 다시 불러온 값으로 맞춤
+  const isDirty = JSON.stringify(f) !== JSON.stringify(init())
+  useEffect(() => { onDirty(isDirty) }, [isDirty])
+  useEffect(() => () => onDirty(false), [])
   const [msg, setMsg] = useState('')
   async function save() {
     setMsg('저장 중…')

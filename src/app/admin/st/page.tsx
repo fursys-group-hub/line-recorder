@@ -14,7 +14,12 @@ export default function StPage() {
     const r = await api('/api/st')
     setState(r.ok ? 'ok' : r.needsMigration ? 'migrate' : 'error')
   }
-  useEffect(() => { check() }, [])
+  useEffect(() => {
+    check()
+    const p = new URLSearchParams(window.location.search)   // 상단 통합 검색에서 들어올 때
+    if (p.get('code')) setCode(p.get('code')!.toUpperCase())
+    if (p.get('edit')) setEdit(p.get('edit'))
+  }, [])
 
   if (state === 'loading') return <div className="text-sm text-gray-400">불러오는 중…</div>
   if (state === 'migrate') return <Setup onDone={check} />

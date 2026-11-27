@@ -8,13 +8,14 @@ const fail = (e: any, msg: string) => NEEDS_MIGRATION.has(e?.code)
   ? NextResponse.json({ ok: false, needsMigration: true })
   : NextResponse.json({ ok: false, error: msg }, { status: 500 })
 
-// 공정 ST 상태: 최신 버전 상태 + 인원별 편성(확정 여부, 요소작업이 바뀌어 다시 확정해야 하는지)
+// 공정 ST 상태 (재공 묶음이면 대표 재공의 ST): 최신 버전 상태 + 인원별 편성(확정 여부, 요소작업이 바뀌어 다시 확정해야 하는지)
 const ST_COLS = `
-  (select json_build_object('status', v.status, 'version_no', v.version_no,
+  (select json_build_object('st_code', i.st_code, 'grouped', i.st_code <> w.wip_code, 'status', v.status, 'version_no', v.version_no,
      'balances', coalesce((select json_agg(json_build_object('headcount', b.headcount, 'cycle_sec', b.cycle_sec::float8, 'status', b.status,
         'stale', b.version_id <> v.version_id) order by b.headcount) from st_balance b where b.st_code = i.st_code), '[]'))
    from st_item i left join lateral (select version_id, version_no, status from st_version where st_code = i.st_code order by version_no desc limit 1) v on true
-   where i.st_code = w.wip_code) as st`
+   where i.kind = '공정' and (i.st_code = w.wip_code or w.wip_code = any (i.product_codes))
+   order by (i.st_code = w.wip_code) desc limit 1) as st`
 
 // ?logs=1            올리기 이력 (가공비·가공실적)
 // ?lines=1           조립라인 목록 (설비 기준표)
