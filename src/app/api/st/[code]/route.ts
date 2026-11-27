@@ -1,0 +1,59 @@
+import { NextRequest, NextResponse } from 'next/server'
+import pool from '@/lib/db'
+import { NEEDS_MIGRATION, loadSt, loadRecords } from '@/lib/st-db'
+
+export const dynamic = 'force-dynamic'
+
+// ST 항목 상세: 요소작업(최신 버전) + 인원별 편성안 + 버전 이력 + 라인레코더 기록
+export async function GET(_req: NextRequest, { params }: { params: { code: string } }) {
+  const code = decodeURIComponent(params.code)
+  try {
+    const [st] = await loadSt([code])
+    if (!st) return NextResponse.json({ ok: false, error: '없는 ST 항목' }, { status: 404 })
+    const versions = (await pool.query(
+      `select version_no, status, method, source, reason, created_at from st_version where st_code = $1 order by version_no desc`, [code])).rows
+    const records = await loadRecords([...st.product_codes, st.st_code])
+    return NextResponse.json({ ok: true, st, versions, records })
+  } catch (e: any) {
+    if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })
+    return NextResponse.json({ ok: false, error: '상세 조회 실패' }, { status: 500 })
+  }
+}
+
+const list = (v: unknown, upper = false) =>
+  (Array.isArray(v) ? v : String(v ?? '').split(','))
+    .map(s => (upper ? String(s).trim().toUpperCase() : String(s).trim()))
+    .filter(s => s && s.length <= 60)
+
+// 설정 수정: 이름, 묶을 단품코드, 시리즈, 라인, 대표 영상, 라인 여유율, 메모
+export async function PATCH(req: NextRequest, { params }: { params: { code: string } }) {
+  const code = decodeURIComponent(params.code)
+  const b = await req.json().catch(() => ({}))
+  try {
+    const sets: string[] = []; const vals: any[] = [code]
+    const set = (col: string, v: any) => { vals.push(v); sets.push(`${col} = $${vals.length}`) }
+    if ('name' in b) set('name', b.name ? String(b.name).slice(0, 200) : null)
+    if ('product_codes' in b) set('product_codes', Array.from(new Set(list(b.product_codes, true).filter(s => /^[A-Z0-9-]{2,40}$/.test(s)))))
+    if ('series' in b) set('series', list(b.series))
+    if ('line' in b) set('line', b.line ? String(b.line).slice(0, 40) : null)
+    if ('note' in b) set('note', b.note ? String(b.note).slice(0, 2000) : null)
+    if ('video_url' in b) {
+      const v = String(b.video_url ?? '').trim()
+      if (v && !/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(v)) return NextResponse.json({ ok: false, error: '유튜브 링크만 넣을 수 있어요' }, { status: 400 })
+      set('video_url', v || null)
+    }
+    if (sets.length) await pool.query(`update st_item set ${sets.join(', ')}, updated_at = now() where st_code = $1`, vals)
+    if ('allowance_pct' in b) {
+      const a = Number(b.allowance_pct)
+      if (!Number.isFinite(a) || a < 0 || a > 50) return NextResponse.json({ ok: false, error: '여유율은 0~50% 사이로 넣어 주세요' }, { status: 400 })
+      const { rows } = await pool.query('select line from st_item where st_code = $1', [code])
+      if (rows[0]?.line) await pool.query(
+        `insert into st_line_setting (line, allowance_pct) values ($1,$2)
+         on conflict (line) do update set allowance_pct = excluded.allowance_pct, updated_at = now()`, [rows[0].line, a])
+    }
+    return NextResponse.json({ ok: true })
+  } catch (e: any) {
+    if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })
+    return NextResponse.json({ ok: false, error: '저장 실패' }, { status: 500 })
+  }
+}

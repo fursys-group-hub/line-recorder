@@ -1,0 +1,988 @@
+'use client'
+import { useEffect, useRef, useState } from 'react'
+import { balance, crewCycle, isCustomCode, parseVideos } from '@/lib/st'
+
+// ───────────────────────── 공통 ─────────────────────────
+export type El = { seq?: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null }
+export type Bal = { headcount: number; assign: number[]; cycle_sec: number | null; status: string; note: string | null; version_id: number; updated_at: string }
+export type St = {
+  st_code: string; kind: string; name: string | null; line: string | null; line_code: string | null; product_codes: string[]; series: string[]
+  crew: number[][] | null; video_url: string | null; note: string | null; allowance_pct: number
+  version: { version_id: number; version_no: number; status: string; method: string | null; source: string | null; reason: string | null; created_at: string } | null
+  elements: El[]; balances: Bal[]
+}
+export type Rec = { id: string; recorded_at: string; mode: string; item_code: string; color_code: string; item_name: string | null; production_line: string; worker: string | null; st_seconds: number | null; input_qty: number | null; memo: string | null; video_url: string | null }
+
+export const f1 = (x: number) => (Math.round(x * 10) / 10).toLocaleString('ko-KR', { maximumFractionDigits: 1 })
+export const pct = (x: number) => `${x > 0 ? '+' : ''}${(x * 100).toFixed(1)}%`
+export const dt = (s: string) => { const t = new Date(s); return `${String(t.getFullYear()).slice(2)}.${t.getMonth() + 1}.${t.getDate()}` }
+export const STATUS_CLS: Record<string, string> = { 추정: 'bg-amber-100 text-amber-800', 측정: 'bg-blue-100 text-blue-700', 확정: 'bg-green-100 text-green-700', 검증: 'bg-violet-100 text-violet-700', 초안: 'bg-gray-100 text-gray-600' }
+export const Pill = ({ s, children }: { s: string; children?: any }) => <span className={`text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap ${STATUS_CLS[s] ?? 'bg-gray-100 text-gray-600'}`}>{children ?? s}</span>
+export async function api(url: string, method = 'GET', body?: any) {
+  const r = await fetch(url, body !== undefined ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method })
+    .then(r => r.json()).catch(() => null)
+  return r ?? { ok: false, error: '연결 실패' }
+}
+export const W = (els: El[]) => els.reduce((s, e) => s + e.sec, 0)
+/** 편성안 요약 (요소작업 시간 기준으로 다시 계산) */
+export function balInfo(st: St, b: Bal) {
+  const n = b.headcount
+  const ok = b.assign.length === st.elements.length
+  const load = Array(n).fill(0)
+  if (ok) b.assign.forEach((a, i) => { load[a - 1] += st.elements[i].sec })
+  const ct = ok ? Math.max(...load) : (b.cycle_sec ?? 0)
+  return { n, ct, std: ct * (1 + (st.allowance_pct || 0) / 100), manSec: ct * n * (1 + (st.allowance_pct || 0) / 100), stale: !ok || b.version_id !== st.version?.version_id }
+}
+
+// ───────────────────────── DB 준비 ─────────────────────────
+export function Setup({ onDone }: { onDone: () => void }) {
+  const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false)
+  async function run() {
+    setBusy(true); setMsg('DB 준비 중…')
+    const r = await api('/api/st/setup', 'POST', {})
+    setBusy(false)
+    if (r.ok) { setMsg(`완료: LB 분석 ${r.added.length}개 · 라인레코더 기록 ${r.fromRecords.length}개${r.skipped.length ? ` · 이미 있음 ${r.skipped.length}개` : ''}`); setTimeout(onDone, 900) }
+    else setMsg(r.error ?? 'DB 준비 실패')
+  }
+  return (
+    <div className="bg-white rounded-xl p-6 shadow-sm max-w-2xl">
+      <h1 className="text-lg font-semibold mb-2">ST 관리 — DB 준비</h1>
+      <p className="text-sm text-gray-600 leading-relaxed">처음 한 번만 하면 돼요. ST 표를 만들고 ① 컨플 LB 분석 10개 조립 ST ② 라인레코더 로트 마감 ST 기록(6월 이후 — 만타 FTC3·T50 2세대 조립·가공 공정)을 넣어요. 라인레코더 기존 기록은 바꾸지 않아요.</p>
+      <button onClick={run} disabled={busy} className="mt-4 bg-gray-900 text-white text-sm rounded-lg px-4 py-2 disabled:bg-gray-400">DB 준비하기</button>
+      {msg && <p className="text-sm text-gray-600 mt-3">{msg}</p>}
+    </div>
+  )
+}
+
+// ───────────────────────── 단품 찾기 ─────────────────────────
+export function Search({ onPick }: { onPick: (c: string) => void }) {
+  const [q, setQ] = useState(''); const [list, setList] = useState<any[] | null>(null)
+  async function go(e: React.FormEvent) {
+    e.preventDefault()
+    const r = await api(`/api/st/product?q=${encodeURIComponent(q.trim())}`)
+    const ps = r.ok ? r.products : []
+    setList(ps)
+    const exact = ps.find((p: any) => p.product_code === q.trim().toUpperCase())
+    if (exact || ps.length === 1) onPick((exact ?? ps[0]).product_code)
+  }
+  return (
+    <div className="bg-white rounded-xl p-5 shadow-sm">
+      <h1 className="text-lg font-semibold">ST 표준시간 — 단품코드로 찾기</h1>
+      <p className="text-xs text-gray-500 mt-1">단품코드를 넣으면 조립 ST·공정 ST·라인레코더 기록(메모·영상)이 함께 나와요. 인원별(1인·다인원) 편성은 조립 ST를 열어 수정·확정해요.</p>
+      <form onSubmit={go} className="flex gap-2 mt-3">
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="예: CH5200, T51HLDA0KK, CH6800RAH" autoFocus
+          className="w-96 max-w-full border-2 border-gray-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-gray-700" />
+        <button className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm">찾기</button>
+      </form>
+      {list && list.length > 1 && (
+        <div className="flex flex-wrap gap-1.5 mt-3">
+          {list.map(p => <button key={p.product_code} onClick={() => onPick(p.product_code)} className="text-xs border border-gray-200 rounded-full px-2.5 py-1 hover:bg-gray-50">
+            <span className="font-mono">{p.product_code}</span> <span className="text-gray-400">{p.product_name ?? ''}</span></button>)}
+        </div>)}
+      {list && !list.length && <p className="text-sm text-gray-400 mt-2">찾은 단품이 없어요. 가공비 CSV를 올렸는지, 신제품이면 아래 '데이터'에서 직접 추가했는지 확인해 주세요.</p>}
+    </div>
+  )
+}
+
+// ───────────────────────── 단품 한 개 ─────────────────────────
+export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit: (c: string) => void; onChanged: () => void }) {
+  const [d, setD] = useState<any>(null)
+  async function load(c = '') { const r = await api(`/api/st/product?code=${encodeURIComponent(code)}&color=${encodeURIComponent(c)}`); setD(r) }
+  useEffect(() => { load('') }, [code])
+  if (!d) return <div className="bg-white rounded-xl p-5 shadow-sm text-sm text-gray-400">불러오는 중…</div>
+  if (!d.ok) return <div className="bg-white rounded-xl p-5 shadow-sm text-sm text-red-500">{d.error ?? '불러오지 못했어요'}</div>
+  const assembly: St[] = d.assembly, procSt: St[] = d.procSt, records: Rec[] = d.records
+  const lineRows = d.procs.filter((p: any) => p.kind === '라인'), procRows = d.procs.filter((p: any) => p.kind === '공정')
+  const missing = procRows.filter((p: any) => !procSt.some(s => s.st_code === p.proc_code)).length + (assembly.length ? 0 : 1)
+
+  async function newProcSt(p: any) {
+    const recs = records.filter(r => r.item_code === p.proc_code && r.st_seconds)
+    const def = recs.length ? (recs.reduce((s, r) => s + (r.st_seconds ?? 0), 0) / recs.length).toFixed(1) : ''
+    const v = prompt(`${p.proc_name}\n공정 ST(초, 1개 기준)를 넣어 주세요. 요소작업 세분화는 등록 후 '열기'에서 해요.${recs.length ? `\n라인레코더 기록 ${recs.length}건 평균: ${def}초` : ''}`, def)
+    if (v == null) return
+    const r = await api('/api/st', 'POST', { st_code: p.proc_code, kind: '공정', name: p.proc_name, sec: Number(v), method: '직접 입력' })
+    if (!r.ok) return alert(r.error)
+    load(d.color); onChanged()
+  }
+  async function linkAssembly() {
+    const list = await api('/api/st'); const opts = (list.items ?? []).filter((i: any) => i.kind === '라인 조립')
+    const pick = prompt(`이 단품(${code})을 어느 조립 ST에 묶을까요? ST 코드를 입력하세요.\n목록에 없는 코드를 넣으면 새 조립 ST를 만들어요.\n\n${opts.map((o: any) => `${o.st_code} — ${o.name ?? ''}`).join('\n')}`)
+    if (!pick) return
+    const ex = opts.find((o: any) => o.st_code === pick.trim())
+    const r = ex
+      ? await api(`/api/st/${encodeURIComponent(ex.st_code)}`, 'PATCH', { product_codes: [...ex.product_codes, code] })
+      : await api('/api/st', 'POST', { st_code: pick.trim(), kind: '라인 조립', name: `${d.product_name ?? code} 조립`, product_codes: [code], line: lineRows[0]?.proc_name?.replace(/^라인\]/, '') ?? null, sec: 0, status: '추정' })
+    if (!r.ok) return alert(r.error)
+    load(d.color); onChanged()
+  }
+
+  return (
+    <div className="bg-white rounded-xl p-5 shadow-sm space-y-5">
+      <div>
+        <div className="flex items-baseline gap-3 flex-wrap">
+          <h2 className="text-lg font-semibold font-mono">{d.code}{d.color ? ` / ${d.color}` : ''}</h2>
+          <span className="text-sm text-gray-500">{d.product_name} · 시리즈 {d.series ?? '—'}</span>
+          {missing ? <span className="text-sm text-red-600 font-medium">ST 없음 {missing}개</span> : <span className="text-sm text-green-700 font-medium">모든 공정 ST 있음</span>}
+        </div>
+        {d.colors.length > 1 && (
+          <div className="flex flex-wrap gap-1 mt-2 items-center"><span className="text-xs text-gray-500 mr-1">색상</span>
+            {d.colors.map((c: any) => <button key={c.product_color} onClick={() => load(c.product_color)}
+              className={`text-xs border rounded-full px-2 py-0.5 font-mono ${c.product_color === d.color ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200'}`}>{c.product_color || '(없음)'}</button>)}
+          </div>)}
+        {!d.procs.length && <p className="text-xs text-amber-700 mt-2">가공비 데이터에 이 단품이 없어요 (신제품이거나 가공비 CSV 미반영). 조립 ST와 기록만 보여요.</p>}
+      </div>
+
+      <section>
+        <h3 className="font-semibold text-sm mb-2">① 조립 <span className="text-xs text-gray-400 font-normal">— 같은 조립 작업을 하는 단품코드끼리 하나의 조립 ST로 묶어요</span></h3>
+        {!assembly.length ? (
+          <div className="border border-dashed border-red-300 rounded-lg p-3 text-sm flex items-center gap-3 flex-wrap">
+            <span className="text-red-600">조립 ST 없음</span>
+            {lineRows[0] && <span className="text-gray-500 text-xs">ERP {lineRows[0].proc_name} · 가공단가 {lineRows[0].unit_price?.toLocaleString('ko-KR') ?? '—'}원</span>}
+            <button onClick={linkAssembly} className="text-sm border border-gray-300 rounded-lg px-3 py-1">조립 ST에 묶기 / 새로 만들기</button>
+          </div>
+        ) : assembly.map(st => {
+          const erp = lineRows.find((l: any) => l.proc_code === st.line_code) ?? lineRows[0]
+          const erpMan = erp?.unit_price != null ? erp.unit_price / d.wage : null
+          return (
+            <div key={st.st_code} className="border border-gray-200 rounded-lg p-3 mb-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <b>{st.name ?? st.st_code}</b> {st.version && <Pill s={st.version.status}>{st.version.status} v{st.version.version_no}</Pill>}
+                <span className="text-xs text-gray-500">정미 W {f1(W(st.elements))}초 · 요소 {st.elements.length}개 · 라인 {st.line ?? '—'} · 묶인 단품 {st.product_codes.length}개</span>
+                <button onClick={() => onEdit(st.st_code)} className="ml-auto text-sm bg-gray-900 text-white rounded-lg px-3 py-1">열기 · 인원별 편성</button>
+              </div>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {st.balances.length ? st.balances.map(b => { const x = balInfo(st, b); const fixed = b.status === '확정' && !x.stale; return (
+                  <div key={b.headcount} className={`text-xs rounded-lg px-3 py-2 border ${fixed ? 'border-green-300 bg-green-50' : 'border-gray-200'}`}>
+                    <div className="font-semibold">{b.headcount}인 {fixed ? '확정' : '초안'}{x.stale ? ' (요소작업 바뀜 — 다시 확정)' : ''}</div>
+                    <div className="tabular-nums">C/T {f1(x.ct)}초 · 표준 {f1(x.std)}초 · 시간당 {x.std ? f1(3600 / x.std) : '—'}개 · 공수 {f1(x.manSec)}초</div>
+                    {b.note && <div className="text-gray-500">{b.note}</div>}
+                  </div>) }) : <span className="text-xs text-gray-400">인원별 편성안이 아직 없어요 — '열기'에서 1인·다인원 편성을 만들어 확정하세요</span>}
+              </div>
+              {erp && <div className="text-xs text-gray-500 mt-2">ERP {erp.proc_name}: 가공단가 {erp.unit_price?.toLocaleString('ko-KR') ?? '—'}원 → 공수 {erpMan != null ? f1(erpMan) : '—'}초{erp.base_headcount && erpMan != null ? ` (기준 ${erp.base_headcount}명 → C/T ${f1(erpMan / erp.base_headcount)}초)` : ''}</div>}
+            </div>)
+        })}
+      </section>
+
+      <section>
+        <h3 className="font-semibold text-sm mb-2">② 가공·서브 공정 <span className="text-xs text-gray-400 font-normal">— ERP 가공비 행. 공정 ST는 공정 코드별 1개라 같은 공정을 쓰는 모든 단품에 함께 쓰여요</span></h3>
+        {!procRows.length ? <p className="text-sm text-gray-400">가공비 데이터의 공정 행이 없어요.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['공정 코드', '공정명', '소요', 'ERP 공수(초)', '우리 ST(초)', '차이', '상태', '기록', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+              <tbody>
+                {procRows.map((p: any) => {
+                  const st = procSt.find(s => s.st_code === p.proc_code)
+                  const erpMan = p.unit_price != null ? p.unit_price / d.wage : null
+                  const one = st?.balances.find(b => b.headcount === 1 && b.status === '확정')
+                  const ours = st ? (one ? balInfo(st, one).std : W(st.elements) * (1 + (st.allowance_pct || 0) / 100)) : null
+                  const diff = ours != null && erpMan ? ours / erpMan - 1 : null
+                  const nrec = records.filter(r => r.item_code === p.proc_code && r.st_seconds).length
+                  return (
+                    <tr key={p.proc_code} className="border-t border-gray-100">
+                      <td className="px-2 py-1.5 font-mono text-xs">{p.proc_code}</td>
+                      <td className="px-2 py-1.5">{p.proc_name}</td>
+                      <td className="px-2 py-1.5 text-right">{p.qty ?? ''}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{erpMan != null ? f1(erpMan) : '—'}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{ours != null ? f1(ours) : ''}</td>
+                      <td className={`px-2 py-1.5 text-right tabular-nums ${diff != null && Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : ''}`}>{diff != null ? pct(diff) : ''}</td>
+                      <td className="px-2 py-1.5">{st ? <Pill s={st.version?.status ?? '측정'} /> : <span className="text-xs text-red-600 font-medium">ST 없음</span>}</td>
+                      <td className="px-2 py-1.5 text-xs text-gray-500">{nrec ? `${nrec}건` : ''}</td>
+                      <td className="px-2 py-1.5 text-right">{st
+                        ? <button onClick={() => onEdit(st.st_code)} className="text-xs border border-gray-300 rounded px-2 py-0.5">열기</button>
+                        : <button onClick={() => newProcSt(p)} className="text-xs border border-gray-300 rounded px-2 py-0.5">ST 등록</button>}</td>
+                    </tr>)
+                })}
+              </tbody>
+            </table>
+          </div>)}
+      </section>
+
+      <section>
+        <h3 className="font-semibold text-sm mb-2">③ 분석 내용 <span className="text-xs text-gray-400 font-normal">— 라인레코더 로트 마감 기록 (이 단품 + 위 공정 코드)</span></h3>
+        <Records records={records} />
+      </section>
+    </div>
+  )
+}
+
+export function Records({ records }: { records: Rec[] }) {
+  if (!records.length) return <p className="text-sm text-gray-400">라인레코더 기록이 없어요.</p>
+  return (
+    <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+      <table className="w-full text-sm">
+        <thead className="text-xs text-gray-500 bg-gray-50 sticky top-0"><tr>{['일자', '품목코드', '품명', '라인·설비', 'ST(초)', '수량', '메모', '영상'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+        <tbody>
+          {records.map(r => (
+            <tr key={r.id} className="border-t border-gray-100 align-top">
+              <td className="px-2 py-1.5 whitespace-nowrap">{dt(r.recorded_at)}</td>
+              <td className="px-2 py-1.5 font-mono text-xs">{r.item_code}</td>
+              <td className="px-2 py-1.5">{r.item_name}</td>
+              <td className="px-2 py-1.5 text-xs whitespace-nowrap">{r.production_line}</td>
+              <td className="px-2 py-1.5 text-right tabular-nums">{r.st_seconds != null ? f1(r.st_seconds) : ''}</td>
+              <td className="px-2 py-1.5 text-right">{r.input_qty ?? ''}</td>
+              <td className="px-2 py-1.5 text-xs text-gray-600 max-w-md">{r.memo}</td>
+              <td className="px-2 py-1.5 text-xs">{parseVideos(r.video_url).map((v, i) => <a key={i} href={v.url} target="_blank" rel="noopener noreferrer" className="block text-blue-700 hover:underline whitespace-nowrap">▶ {v.desc || '영상'}</a>)}</td>
+            </tr>))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+// ───────────────────────── 편집 (인원별 편성 · 요소작업 · 설정) ─────────────────────────
+export function Editor({ code, onClose }: { code: string; onClose: () => void }) {
+  const [d, setD] = useState<any>(null)
+  const [tab, setTab] = useState<'bal' | 'els' | 'ai' | 'set' | 'rec'>('bal')
+  async function load() { setD(await api(`/api/st/${encodeURIComponent(code)}`)) }
+  useEffect(() => { load() }, [code])
+  return (
+    <div className="fixed inset-0 bg-black/40 z-50 flex justify-end" onClick={onClose}>
+      <div className="bg-gray-50 w-full max-w-6xl h-full overflow-y-auto shadow-xl" onClick={e => e.stopPropagation()}>
+        <div className="bg-white border-b px-5 py-3 flex items-center gap-3 sticky top-0 z-10">
+          <b className="text-base">{d?.st?.name ?? code}</b>
+          <span className="text-xs font-mono text-gray-400">{code}</span>
+          {d?.st?.version && <Pill s={d.st.version.status}>{d.st.version.status} v{d.st.version.version_no}</Pill>}
+          <button onClick={onClose} className="ml-auto text-sm text-gray-500 hover:text-gray-900">닫기 ✕</button>
+        </div>
+        <div className="px-5 pt-3 flex gap-1 text-sm flex-wrap">
+          {([['bal', '인원별 편성'], ['els', '요소작업 (세분화·수정)'], ['ai', 'AI 영상 분석'], ['set', '단품 묶음·설정'], ['rec', '기록·이력']] as const).map(([k, l]) =>
+            <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg ${tab === k ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>)}
+        </div>
+        <div className="p-5">
+          {!d ? <p className="text-sm text-gray-400">불러오는 중…</p> : !d.ok ? <p className="text-sm text-red-500">{d.error}</p> : (
+            tab === 'bal' ? <Balancer st={d.st} onSaved={load} />
+              : tab === 'els' ? <ElementsEditor key={d.st.version?.version_id} st={d.st} onSaved={() => { load(); setTab('bal') }} />
+                : tab === 'ai' ? <AiTab st={d.st} onApplied={load} />
+                : tab === 'set' ? <Settings st={d.st} onSaved={load} />
+                  : <div className="space-y-4"><Records records={d.records} />
+                    <table className="w-full text-sm bg-white rounded-lg"><tbody>{d.versions.map((v: any) => (
+                      <tr key={v.version_no} className="border-t border-gray-100"><td className="px-2 py-1.5">v{v.version_no}</td><td className="px-2 py-1.5"><Pill s={v.status} /></td>
+                        <td className="px-2 py-1.5 text-xs">{dt(v.created_at)}</td><td className="px-2 py-1.5 text-xs">{v.reason}</td><td className="px-2 py-1.5 text-xs text-gray-500">{v.method} {v.source}</td></tr>))}</tbody></table></div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 인원별 편성: 인원 고르기 → 자동 편성 → 요소작업을 작업자 사이로 옮기며 수정 → 초안 저장 / 확정 */
+function Balancer({ st, onSaved }: { st: St; onSaved: () => void }) {
+  const els = st.elements
+  const k = 1 + (st.allowance_pct || 0) / 100
+  const auto = (m: number) => { const g = balance(els.map(e => e.sec), m); const a = Array(els.length).fill(1); g.forEach(([s, t], i) => { for (let j = s; j < t; j++) a[j] = i + 1 }); return a }
+  const pickInit = (m: number) => { const s = st.balances.find(b => b.headcount === m); return s && s.assign.length === els.length ? s.assign : auto(m) }
+  const [n, setN] = useState(() => st.balances.find(b => b.status === '확정')?.headcount ?? crewCycle(els.map(e => ({ sec: e.sec, wp: e.wp_no })), st.crew).n)
+  const [assign, setAssign] = useState<number[]>(() => pickInit(n))
+  const [note, setNote] = useState(() => st.balances.find(b => b.headcount === n)?.note ?? '')
+  const [msg, setMsg] = useState('')
+  useEffect(() => { setAssign(pickInit(n)); setNote(st.balances.find(b => b.headcount === n)?.note ?? ''); setMsg('') }, [n, st])
+  if (!els.length) return <p className="text-sm text-gray-400">요소작업이 없어요. '요소작업' 탭에서 먼저 넣어 주세요.</p>
+  const saved = st.balances.find(b => b.headcount === n)
+  const nn = Math.min(n, els.length)
+  const load = Array(nn).fill(0); assign.forEach((a, i) => { if (a <= nn) load[a - 1] += els[i].sec })
+  const ct = Math.max(...load), w = W(els)
+  const move = (i: number, dir: number) => setAssign(a => a.map((x, j) => j === i ? Math.min(nn, Math.max(1, x + dir)) : x))
+  async function save(status: '초안' | '확정') {
+    setMsg('저장 중…')
+    const r = await api(`/api/st/${encodeURIComponent(st.st_code)}/balance`, 'PUT', { headcount: nn, assign, status, note })
+    setMsg(r.ok ? `${nn}인 편성 ${status} 저장 (C/T ${f1(r.cycle_sec)}초)` : r.error); if (r.ok) onSaved()
+  }
+  async function del() {
+    if (!confirm(`${nn}인 편성안을 지울까요?`)) return
+    await api(`/api/st/${encodeURIComponent(st.st_code)}/balance?headcount=${nn}`, 'DELETE'); onSaved()
+  }
+  return (
+    <div className="space-y-4">
+      <div className="bg-white rounded-xl p-4 shadow-sm">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-sm font-medium">인원</span>
+          {Array.from({ length: Math.min(8, els.length) }, (_, i) => i + 1).map(m => {
+            const b = st.balances.find(x => x.headcount === m)
+            return <button key={m} onClick={() => setN(m)} className={`text-sm rounded-lg px-3 py-1.5 border ${nn === m ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200'}`}>
+              {m}인{b ? (b.status === '확정' ? ' ✔' : ' ·') : ''}</button>
+          })}
+          <span className="text-xs text-gray-400 ml-1">✔ 확정 · 초안</span>
+          <button onClick={() => setAssign(auto(nn))} className="ml-auto text-sm border border-gray-300 rounded-lg px-3 py-1.5">자동 편성</button>
+        </div>
+        {els.length === 1 && <p className="text-xs text-amber-700 mt-2">요소작업이 1개뿐이라 1인만 가능해요. 다인원 편성은 '요소작업' 탭에서 작업을 세분화한 뒤 해요.</p>}
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mt-3 text-sm">
+          {[['정미 C/T', `${f1(ct)}초`], [`표준 C/T (여유율 ${st.allowance_pct || 0}%)`, `${f1(ct * k)}초`], ['시간당 (표준)', ct ? `${f1(3600 / (ct * k))}개` : '—'], ['개당 공수 (표준)', `${f1(ct * nn * k)}초`], ['L/B 효율', ct ? `${(w / (ct * nn) * 100).toFixed(1)}%` : '—']].map(([l, v]) =>
+            <div key={l} className="bg-gray-50 rounded-lg px-3 py-2"><div className="text-xs text-gray-500">{l}</div><div className="font-semibold tabular-nums">{v}</div></div>)}
+        </div>
+      </div>
+      <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${Math.min(nn, 4)}, minmax(0,1fr))` }}>
+        {Array.from({ length: nn }, (_, s) => (
+          <div key={s} className={`bg-white rounded-xl p-3 shadow-sm border-2 ${load[s] === ct ? 'border-red-300' : 'border-transparent'}`}>
+            <div className="flex justify-between text-sm font-semibold mb-1"><span>{s + 1}번 작업자</span><span className="tabular-nums">{f1(load[s])}초</span></div>
+            <div className="h-1.5 bg-gray-100 rounded mb-2"><div className={`h-1.5 rounded ${load[s] === ct ? 'bg-red-400' : 'bg-blue-400'}`} style={{ width: `${ct ? load[s] / ct * 100 : 0}%` }} /></div>
+            <ul className="text-xs space-y-0.5">
+              {els.map((e, i) => assign[i] !== s + 1 ? null : (
+                <li key={i} className="flex items-center gap-1">
+                  <button disabled={s === 0} onClick={() => move(i, -1)} className="text-gray-400 hover:text-gray-900 disabled:opacity-20" title="앞 작업자로">◀</button>
+                  <span className="flex-1 min-w-0"><span className="text-gray-400">{i + 1}.</span> {e.element_name}</span>
+                  <span className="tabular-nums text-gray-500">{f1(e.sec)}</span>
+                  <button disabled={s === nn - 1} onClick={() => move(i, 1)} className="text-gray-400 hover:text-gray-900 disabled:opacity-20" title="뒤 작업자로">▶</button>
+                </li>))}
+            </ul>
+          </div>))}
+      </div>
+      <div className="bg-white rounded-xl p-4 shadow-sm flex gap-2 items-center flex-wrap">
+        <input value={note} onChange={e => setNote(e.target.value)} placeholder="메모 (예: 지원생산 시 2명, 등판서브 분리)" className="flex-1 min-w-[240px] border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        <button onClick={() => save('초안')} className="border border-gray-300 rounded-lg px-4 py-2 text-sm">초안 저장</button>
+        <button onClick={() => save('확정')} className="bg-green-700 text-white rounded-lg px-4 py-2 text-sm">{nn}인 편성 확정</button>
+        {saved && <button onClick={del} className="text-sm text-gray-400 hover:text-red-600">삭제</button>}
+        {msg && <span className="text-sm text-gray-600 w-full">{msg}</span>}
+      </div>
+    </div>
+  )
+}
+
+/** 요소작업 세분화·수정: 줄 추가·나누기·삭제·순서 바꾸기, 측정 회차 빼기 → 저장하면 새 버전 */
+function ElementsEditor({ st, onSaved }: { st: St; onSaved: () => void }) {
+  const [rows, setRows] = useState<El[]>(() => st.elements.map(e => ({ ...e, meas: [...(e.meas ?? [e.sec])], meas_excluded: [...(e.meas_excluded ?? [])] })))
+  const [reason, setReason] = useState(''); const [status, setStatus] = useState(st.version?.status ?? '측정'); const [msg, setMsg] = useState('')
+  const upd = (i: number, p: Partial<El>) => setRows(r => r.map((x, j) => j === i ? { ...x, ...p } : x))
+  const toggle = (i: number, m: number) => setRows(r => r.map((x, j) => {
+    if (j !== i) return x
+    const ex = x.meas.map((_, k) => k === m ? !x.meas_excluded[k] : !!x.meas_excluded[k])
+    const used = x.meas.filter((_, k) => !ex[k])
+    return { ...x, meas_excluded: ex, sec: used.length ? Math.round(used.reduce((a, b) => a + b, 0) / used.length * 10) / 10 : x.sec }
+  }))
+  const split = (i: number) => setRows(r => {
+    const x = r[i]; const h = Math.round(x.sec / 2 * 10) / 10; const h2 = Math.round((x.sec - h) * 10) / 10
+    return [...r.slice(0, i), { ...x, sec: h, meas: [h], meas_excluded: [false], element_name: x.element_name + ' (1)' }, { ...x, sec: h2, meas: [h2], meas_excluded: [false], element_name: x.element_name + ' (2)' }, ...r.slice(i + 1)]
+  })
+  const swap = (i: number, j: number) => setRows(r => { if (j < 0 || j >= r.length) return r; const c = [...r]; [c[i], c[j]] = [c[j], c[i]]; return c })
+  async function save() {
+    if (!reason.trim()) { setMsg('바꾼 이유를 적어 주세요 (예: 등판 볼트 체결 세분화, 지그 도입)'); return }
+    setMsg('저장 중…')
+    const r = await api(`/api/st/${encodeURIComponent(st.st_code)}/elements`, 'PUT', { reason, status, elements: rows })
+    setMsg(r.ok ? `v${r.version_no} 저장됨` : r.error); if (r.ok) onSaved()
+  }
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-gray-500">세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 인원별 편성안은 초안으로 돌아가 다시 확정해요.</p>
+      <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['#', 'WP', '구간명', '요소작업', '측정값 (누르면 제외)', '정미(초)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium">{h}</th>)}</tr></thead>
+          <tbody>
+            {rows.map((e, i) => (
+              <tr key={i} className="border-t border-gray-100">
+                <td className="px-2 py-1 text-gray-400 tabular-nums">{i + 1}</td>
+                <td className="px-1 py-1"><input value={e.wp_no ?? ''} onChange={ev => upd(i, { wp_no: ev.target.value === '' ? null : Number(ev.target.value) })} className="w-10 border border-gray-200 rounded px-1 py-0.5 text-center" /></td>
+                <td className="px-1 py-1"><input value={e.wp_name ?? ''} onChange={ev => upd(i, { wp_name: ev.target.value })} className="w-28 border border-gray-200 rounded px-1 py-0.5" /></td>
+                <td className="px-1 py-1"><input value={e.element_name} onChange={ev => upd(i, { element_name: ev.target.value })} className="w-full min-w-[220px] border border-gray-200 rounded px-1 py-0.5" /></td>
+                <td className="px-2 py-1 text-xs whitespace-nowrap">{e.meas.map((m, k) => <button key={k} onClick={() => toggle(i, k)} className={`mr-1 px-1 rounded ${e.meas_excluded[k] ? 'line-through text-gray-300' : 'hover:bg-gray-100'}`}>{f1(m)}</button>)}</td>
+                <td className="px-1 py-1"><input type="number" step="0.1" min={0} value={e.sec} onChange={ev => upd(i, { sec: Number(ev.target.value), meas: [Number(ev.target.value)], meas_excluded: [false] })} className="w-20 border border-gray-200 rounded px-1 py-0.5 text-right" /></td>
+                <td className="px-1 py-1 whitespace-nowrap text-xs">
+                  <button onClick={() => swap(i, i - 1)} className="px-1 text-gray-400 hover:text-gray-900">↑</button>
+                  <button onClick={() => swap(i, i + 1)} className="px-1 text-gray-400 hover:text-gray-900">↓</button>
+                  <button onClick={() => split(i)} className="px-1 text-blue-700">나누기</button>
+                  <button onClick={() => setRows(r => r.filter((_, j) => j !== i))} className="px-1 text-gray-400 hover:text-red-600">삭제</button>
+                </td>
+              </tr>))}
+          </tbody>
+        </table>
+        <div className="p-2 flex justify-between items-center text-sm">
+          <button onClick={() => setRows(r => [...r, { wp_no: r[r.length - 1]?.wp_no ?? 1, wp_name: r[r.length - 1]?.wp_name ?? null, element_name: '새 요소작업', sec: 0, meas: [0], meas_excluded: [false], waste: null }])} className="border border-dashed border-gray-300 rounded-lg px-3 py-1 text-gray-600">+ 요소작업 추가</button>
+          <span className="tabular-nums">정미 합계 W <b>{f1(W(rows))}초</b> (기존 {f1(W(st.elements))}초)</span>
+        </div>
+      </div>
+      <div className="bg-white rounded-xl p-4 shadow-sm flex gap-2 items-center flex-wrap">
+        <input value={reason} onChange={e => setReason(e.target.value)} placeholder="바꾼 이유 (필수)" className="flex-1 min-w-[240px] border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        <select value={status} onChange={e => setStatus(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-2 text-sm">{['추정', '측정', '확정', '검증'].map(s => <option key={s}>{s}</option>)}</select>
+        <button onClick={save} className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm">새 버전으로 저장</button>
+        {msg && <span className="text-sm text-gray-600">{msg}</span>}
+      </div>
+    </div>
+  )
+}
+
+function Settings({ st, onSaved }: { st: St; onSaved: () => void }) {
+  const [f, setF] = useState({ name: st.name ?? '', product_codes: st.product_codes.join(', '), series: st.series.join(', '), line: st.line ?? '', video_url: st.video_url ?? '', allowance_pct: String(st.allowance_pct ?? 0), note: st.note ?? '' })
+  const [msg, setMsg] = useState('')
+  async function save() {
+    setMsg('저장 중…')
+    const r = await api(`/api/st/${encodeURIComponent(st.st_code)}`, 'PATCH', { ...f, allowance_pct: Number(f.allowance_pct) })
+    setMsg(r.ok ? '저장했어요' : r.error); if (r.ok) onSaved()
+  }
+  const inp = (k: keyof typeof f, label: string, ph = '', wide = false) => (
+    <label className={`block ${wide ? 'md:col-span-2' : ''}`}><span className="text-xs text-gray-500">{label}</span>
+      <input value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })} placeholder={ph} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>)
+  return (
+    <div className="bg-white rounded-xl p-4 shadow-sm space-y-3">
+      <div className="grid md:grid-cols-2 gap-3">
+        {inp('name', '이름')}
+        {inp('line', '조립라인·설비 (여유율은 라인별)')}
+        {st.kind === '라인 조립' && inp('product_codes', '이 조립 ST를 쓰는 단품코드 (쉼표로 여러 개) — 같은 조립 작업이면 여기 묶어요', '예: CH5200, CH5200Z, CH5201', true)}
+        {st.kind === '라인 조립' && <CandidatePicker st={st} value={f.product_codes} onChange={v => setF({ ...f, product_codes: v })} />}
+        {st.kind === '라인 조립' && inp('series', '(보조) 시리즈로도 연결 — 단품코드 묶음에 없으면 시리즈표로 찾음', '예: Vesto')}
+        {inp('allowance_pct', `${st.line ?? '라인'} 여유율 %`)}
+        {inp('video_url', '대표 작업 영상 (유튜브)', 'https://youtu.be/…', true)}
+        {inp('note', '메모', '', true)}
+      </div>
+      <div className="flex gap-2 items-center"><button onClick={save} className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm">저장</button>{msg && <span className="text-sm text-gray-600">{msg}</span>}</div>
+    </div>
+  )
+}
+
+// ───────────────────────── 목록 · 데이터 ─────────────────────────
+export function Manage({ ver, onEdit, onChanged }: { ver: number; onEdit: (c: string) => void; onChanged: () => void }) {
+  const [open, setOpen] = useState<'' | 'list'>('')
+  const [items, setItems] = useState<any[]>([])
+  useEffect(() => { if (open === 'list') api('/api/st').then(r => setItems(r.items ?? [])) }, [open, ver])
+  return (
+    <div className="bg-white rounded-xl p-5 shadow-sm">
+      <div className="flex gap-2">
+        <button onClick={() => setOpen(open === 'list' ? '' : 'list')} className={`text-sm rounded-lg px-3 py-1.5 border ${open === 'list' ? 'bg-gray-900 text-white' : 'border-gray-200'}`}>전체 ST 목록</button>
+        <a href="/admin/data" className="text-sm rounded-lg px-3 py-1.5 border border-gray-200">데이터 올리기 · 쿼리 안내 →</a>
+      </div>
+      {open === 'list' && (
+        <div className="overflow-x-auto mt-3">
+          <table className="w-full text-sm">
+            <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['구분', 'ST 코드', '이름', '라인', '상태', '요소', '정미 W(초)', '인원별 편성', '묶인 단품', '기록'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+            <tbody>
+              {items.map(it => (
+                <tr key={it.st_code} onClick={() => onEdit(it.st_code)} className="border-t border-gray-100 cursor-pointer hover:bg-blue-50">
+                  <td className="px-2 py-1.5 text-xs">{it.kind === '공정' ? '공정' : '조립'}</td>
+                  <td className="px-2 py-1.5 font-mono text-xs">{it.st_code}</td>
+                  <td className="px-2 py-1.5">{it.name}</td>
+                  <td className="px-2 py-1.5 text-xs">{it.line}</td>
+                  <td className="px-2 py-1.5">{it.status && <Pill s={it.status}>{it.status} v{it.version_no}</Pill>}</td>
+                  <td className="px-2 py-1.5 text-right">{it.n}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">{f1(it.w)}</td>
+                  <td className="px-2 py-1.5 text-xs whitespace-nowrap">{it.balances.map((b: any) => <span key={b.headcount} className={`mr-1 ${b.status === '확정' ? 'text-green-700 font-medium' : 'text-gray-400'}`}>{b.headcount}인 {f1(b.cycle_sec ?? 0)}</span>)}</td>
+                  <td className="px-2 py-1.5 text-xs font-mono max-w-xs truncate">{it.product_codes.join(', ')}</td>
+                  <td className="px-2 py-1.5 text-right text-xs">{it.records || ''}</td>
+                </tr>))}
+            </tbody>
+          </table>
+        </div>)}
+    </div>
+  )
+}
+
+// ── 출고량 CSV 읽기: UTF-16(엑셀 '유니코드 텍스트')·UTF-8·CP949, 탭·쉼표 모두 ──
+export function decodeFile(buf: ArrayBuffer): string {
+  const b = new Uint8Array(buf)
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf)
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(buf)
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { return new TextDecoder('euc-kr').decode(buf) }
+}
+export function parseDelimited(text: string): string[][] {
+  const firstLine = text.slice(0, 2000)
+  const delim = firstLine.includes('\t') ? '\t' : ','
+  const rows: string[][] = []; let row: string[] = []; let cell = ''; let q = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++ } else q = false } else cell += ch; continue }
+    if (ch === '"') q = true
+    else if (ch === delim) { row.push(cell); cell = '' }
+    else if (ch === '\n') { row.push(cell.replace(/\r$/, '')); rows.push(row); row = []; cell = '' }
+    else cell += ch
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row) }
+  return rows
+}
+function pickCols(rows: string[][]) {
+  for (let i = 0; i < Math.min(rows.length, 10); i++) {
+    const h = rows[i].map(x => x.replace(/^﻿/, '').trim())
+    const code = h.findIndex(x => /^(CODE|단품코드|품목코드)$/i.test(x))
+    const series = h.findIndex(x => x.startsWith('시리즈'))
+    if (code >= 0 && series >= 0) return { start: i + 1, code, series, name: h.findIndex(x => x.startsWith('단품명')) }
+  }
+  return null
+}
+
+// ── 단품코드 ↔ 시리즈 관리 ──────────────────────────────────────────
+export function CodePanel({ onChanged }: { onChanged: () => void }) {
+  const [info, setInfo] = useState<any>(null)
+  const [msg, setMsg] = useState('')
+  const [q, setQ] = useState('')
+  const [nc, setNc] = useState({ code: '', series: '', name: '' })
+
+  async function load(query = q) {
+    const r = await fetch(`/api/st/codes?q=${encodeURIComponent(query)}`).then(r => r.json()).catch(() => null)
+    if (r?.ok) setInfo(r)
+  }
+  useEffect(() => { load('') }, [])
+
+  async function post(rows: { code: string; series: string; name?: string }[], source: string) {
+    let ins = 0, upd = 0
+    for (let i = 0; i < rows.length; i += 2000) {
+      setMsg(`올리는 중… ${Math.min(i + 2000, rows.length)}/${rows.length}`)
+      const r = await fetch('/api/st/codes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: rows.slice(i, i + 2000), source }) })
+        .then(r => r.json()).catch(() => null)
+      if (!r?.ok) { setMsg(r?.error ?? '저장 실패'); return false }
+      ins += r.inserted; upd += r.updated
+    }
+    setMsg(`완료: 새 코드 ${ins}개, 갱신 ${upd}개`); load(); onChanged(); return true
+  }
+
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0]; e.target.value = ''
+    if (!f) return
+    const rows = parseDelimited(decodeFile(await f.arrayBuffer()))
+    const c = pickCols(rows)
+    if (!c) { setMsg('CODE·시리즈 열을 찾지 못했어요. 그룹사 의자 출고량 파일인지 확인해 주세요'); return }
+    let noSeries = 0
+    const uniq = new Map<string, { code: string; series: string; name?: string }>() // 색상 뗀 모델 단위로 한 번만
+    const bySeries = new Map<string, string>()
+    const body = rows.slice(c.start).map(r => ({ code: (r[c.code] ?? '').trim(), series: (r[c.series] ?? '').trim(), name: c.name >= 0 ? (r[c.name] ?? '').trim() : '' }))
+    for (const r of body) if (r.code && r.series) bySeries.set(r.code.toUpperCase().split('-')[0], r.series)
+    for (const r of body) {
+      if (!r.code) continue
+      // 시리즈가 빈 주문품(CHXX…)은 단품명 앞 모델(CHN0802G-…)의 시리즈를 따라감
+      const series = r.series || bySeries.get((r.name.match(/^[A-Z0-9]+/i)?.[0] ?? '').toUpperCase()) || ''
+      if (!series) { noSeries++; continue }
+      const base = r.code.toUpperCase().split('-')[0]
+      uniq.set(base, { code: base, series, name: r.name || uniq.get(base)?.name })
+    }
+    const out = Array.from(uniq.values())
+    if (!out.length) { setMsg('넣을 행이 없어요'); return }
+    if (await post(out, '출고량') && noSeries) setMsg(m => `${m} · 시리즈가 빈 ${noSeries}행은 건너뜀`)
+  }
+
+  async function addOne(e: React.FormEvent) {
+    e.preventDefault()
+    if (await post([{ code: nc.code, series: nc.series, name: nc.name }], '직접 추가')) setNc({ code: '', series: nc.series, name: '' })
+  }
+  async function del(code: string) {
+    if (!confirm(`${code} 를 시리즈표에서 지울까요?`)) return
+    await fetch(`/api/st/codes?code=${encodeURIComponent(code)}`, { method: 'DELETE' }); load(); onChanged()
+  }
+
+  const s = info?.summary
+  return (
+    <div className="bg-white rounded-xl p-5 shadow-sm">
+      <div className="flex items-baseline gap-3 flex-wrap">
+        <h2 className="font-semibold text-sm">단품코드 ↔ 시리즈</h2>
+        <span className="text-xs text-gray-500">{s ? `단품코드 ${s.codes.toLocaleString()}개 · 시리즈 ${s.series}개 · 직접 추가 ${s.manual}개${s.updated_at ? ` · 최근 갱신 ${dt(s.updated_at)}` : ''}` : ''}</span>
+      </div>
+      <div className="grid lg:grid-cols-3 gap-4 mt-3 text-sm">
+        <div>
+          <div className="text-xs text-gray-500 mb-1">① 출고량 파일로 갱신 (그룹사 의자 출고량 CSV를 받을 때마다)</div>
+          <label className="inline-block bg-gray-900 text-white rounded-lg px-4 py-2 cursor-pointer">CSV 올리기
+            <input type="file" accept=".csv,.txt,.tsv" onChange={onFile} className="hidden" /></label>
+          <p className="text-xs text-gray-400 mt-1">색상은 떼고(CH5200-A941L → CH5200) 저장해요. 같은 코드는 최신 시리즈로 바뀌어요.</p>
+        </div>
+        <form onSubmit={addOne}>
+          <div className="text-xs text-gray-500 mb-1">② 신제품 직접 추가 (출고 실적이 아직 없는 코드)</div>
+          <div className="flex gap-2 flex-wrap">
+            <input value={nc.code} onChange={e => setNc({ ...nc, code: e.target.value })} placeholder="단품코드" required className="w-32 border border-gray-200 rounded-lg px-2 py-2 font-mono" />
+            <input value={nc.series} onChange={e => setNc({ ...nc, series: e.target.value })} placeholder="시리즈" required className="w-28 border border-gray-200 rounded-lg px-2 py-2" />
+            <input value={nc.name} onChange={e => setNc({ ...nc, name: e.target.value })} placeholder="단품명 (선택)" className="flex-1 min-w-[120px] border border-gray-200 rounded-lg px-2 py-2" />
+            <button className="bg-gray-900 text-white rounded-lg px-3 py-2">추가</button>
+          </div>
+          {!!info?.manual?.length && (
+            <ul className="mt-2 text-xs text-gray-600 max-h-28 overflow-auto divide-y divide-gray-100">
+              {info.manual.map((m: any) => (
+                <li key={m.item_code} className="py-1 flex gap-2 items-center">
+                  <span className="font-mono">{m.item_code}</span><span>{m.series}</span><span className="text-gray-400 truncate flex-1">{m.item_name}</span>
+                  <button type="button" onClick={() => del(m.item_code)} className="text-gray-400 hover:text-red-500">삭제</button>
+                </li>))}
+            </ul>)}
+        </form>
+        <div>
+          <div className="text-xs text-gray-500 mb-1">③ 찾기 (코드·시리즈·단품명)</div>
+          <form onSubmit={e => { e.preventDefault(); load() }} className="flex gap-2">
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="예: CH5200, Vesto" className="flex-1 border border-gray-200 rounded-lg px-2 py-2" />
+            <button className="border border-gray-300 rounded-lg px-3 py-2">찾기</button>
+          </form>
+          {!!info?.found?.length && (
+            <ul className="mt-2 text-xs text-gray-600 max-h-28 overflow-auto divide-y divide-gray-100">
+              {info.found.map((m: any) => <li key={m.item_code} className="py-1 flex gap-2"><span className="font-mono">{m.item_code}</span><span>{m.series}</span><span className="text-gray-400 truncate">{m.item_name}</span></li>)}
+            </ul>)}
+        </div>
+      </div>
+      {msg && <p className="text-sm text-gray-600 mt-3">{msg}</p>}
+    </div>
+  )
+}
+
+// ── 데이터 가져오기 안내: 매번 쓰는 쿼리·태블로 경로 ─────────────────────
+// 경로는 알려주면 여기만 고치면 됨 (빈 값이면 '경로 미입력'으로 보임)
+const DATA_SOURCES: { title: string; when: string; path: string; query?: string; note: string }[] = [
+  {
+    title: '① 가공비(공정·라인) — 제품별 필요한 공정 ST 목록',
+    when: '신제품 등록·공정 변경 때 / 월 1회',
+    path: '데이터링크에서 아래 쿼리 실행 → 결과 CSV 다운로드 → "가공비 CSV 올리기"',
+    query: `-- 시디즈 평택공장 가공비 전체 (제품 + 재공: 조립라인·서브조립·틸트 등). 데이터링크는 한 번에 한 문장만, 끝에 ; 없이
+SELECT *
+FROM sidiz.DM_ERP_시디즈_제품자재비가공비조회_PCO0080_M01
+WHERE "자재비/가공비" = '가공비'
+  AND 사업장명 LIKE '%평택%'
+ORDER BY "단품(재공)코드", "단품(재공)컬러", 자재코드`,
+    note: '자재컬러가 빈 행(라인]T80 등) = 조립라인 → LB 분석 ST, 나머지(C0CH…/ETHW…/NSNW…) = 재공 공정(서브조립·틸트·베이스·도장). 제품 행에 필요한 공정이 모두 펼쳐져 있어 제품 행만 씀. 2026-11-18 결과: 평택 37.7만 행 → 제품 3.5만개 · 연결 약 20.6만건.',
+  },
+  {
+    title: '② 월 가공실적 — 재공이 거치는 설비(가공라인)',
+    when: '월 1회 (전월 1일~말일) / 처음에는 최근 24개월',
+    path: '데이터링크에서 아래 쿼리 실행(날짜만 바꿈) → 결과 CSV 다운로드 → "월 가공실적 CSV 올리기"',
+    query: `-- 생산일지_가공의 설비명 = 가공라인. 제품코드·색상·설비별로 묶어서 받음
+SELECT 제품코드, 색상, 설비명,
+       MAX(생산처) AS 생산처,
+       MAX(부품명) AS 부품명,
+       COUNT(*)    AS 건수,
+       MAX(생산일) AS 최근생산일
+FROM sidiz.DM_ERP_시디즈_생산일지_가공_PRS0020_M01
+WHERE 사업장코드 = 'PSE'
+  AND 생산일 BETWEEN '20261101' AND '20261130'
+  AND 설비명 IS NOT NULL
+GROUP BY 제품코드, 색상, 설비명
+ORDER BY 제품코드, 색상, 설비명`,
+    note: '제품코드는 대부분 단품코드라서, 부품명이 가공비의 재공 이름과 같은 것으로 재공코드를 찾아 설비에 연결해요. 가공비를 먼저 올려야 연결돼요. 쇼트·도장 설비는 ST 관리에서 빠져요(설비 기준표에서 바꿀 수 있음).',
+  },
+  {
+    title: '③ 그룹사 의자 출고량 — 단품코드↔시리즈',
+    when: '월 1회 / 신규 품목 생겼을 때',
+    path: 'EP 로그인 후 https://bi.fursys.com/#/views/1_5/1 접속 → CSV 다운로드',
+    note: '태블로에서 CSV(유니코드 텍스트)로 내려받아 아래 "CSV 올리기"에 그대로 올리면 됨. 출고 없는 신제품은 직접 추가.',
+  },
+]
+
+export function DataGuide() {
+  const [open, setOpen] = useState(false)
+  const [copied, setCopied] = useState('')
+  async function copy(t: string, k: string) {
+    try { await navigator.clipboard.writeText(t); setCopied(k); setTimeout(() => setCopied(''), 1500) } catch { setCopied('복사 실패') }
+  }
+  return (
+    <div className="bg-white rounded-xl p-5 shadow-sm">
+      <button onClick={() => setOpen(!open)} className="flex items-center gap-2 font-semibold text-sm">
+        <span>{open ? '▾' : '▸'}</span> 데이터 가져오기 안내 <span className="text-xs text-gray-400 font-normal">— 매번 쓰는 쿼리·태블로 경로</span>
+      </button>
+      {open && (
+        <div className="mt-3 space-y-4">
+          {DATA_SOURCES.map((d, i) => (
+            <div key={i} className="border border-gray-200 rounded-lg p-3">
+              <div className="flex items-baseline gap-3 flex-wrap">
+                <div className="font-medium text-sm">{d.title}</div>
+                <div className="text-xs text-gray-500">언제: {d.when}</div>
+              </div>
+              <div className="text-xs mt-2 flex items-center gap-2 flex-wrap">
+                <span className="text-gray-500">받는 곳</span>
+                {d.path
+                  ? <><code className="bg-gray-100 px-2 py-0.5 rounded break-all">{d.path}</code>
+                      <button onClick={() => copy(d.path, 'p' + i)} className="text-blue-700">{copied === 'p' + i ? '복사됨' : '복사'}</button></>
+                  : <span className="text-amber-700">경로 미입력</span>}
+              </div>
+              {d.query && (
+                <div className="mt-2">
+                  <div className="flex items-center justify-between text-xs text-gray-500 mb-1"><span>쿼리</span>
+                    <button onClick={() => copy(d.query!, 'q' + i)} className="text-blue-700">{copied === 'q' + i ? '복사됨' : '쿼리 복사'}</button></div>
+                  <pre className="bg-gray-900 text-gray-100 text-xs rounded-lg p-3 overflow-auto whitespace-pre">{d.query}</pre>
+                </div>
+              )}
+              <p className="text-xs text-gray-500 mt-2">{d.note}</p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+export function ProcImport({ onDone }: { onDone: () => void }) {
+  const [sum, setSum] = useState<any>(null)
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function load() { const r = await fetch('/api/st/procs').then(r => r.json()).catch(() => null); if (r?.ok) setSum(r.summary) }
+  useEffect(() => { load() }, [])
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0]; e.target.value = ''
+    if (!f) return
+    setBusy(true); setMsg('파일 읽는 중… (크면 몇 초 걸려요)')
+    const rows = parseDelimited(decodeFile(await f.arrayBuffer()))
+    const h = (rows[0] ?? []).map(x => x.replace(/^﻿/, '').trim())
+    const ix = (n: string) => h.indexOf(n)
+    const c = { kind: ix('상품/제품/재공'), code: ix('단품(재공)코드'), color: ix('단품(재공)컬러'), name: ix('단품(재공)명'), proc: ix('자재코드'), pcolor: ix('자재컬러'), type: ix('자재비/가공비'), qty: ix('소요량'), price: ix('자재(가공)단가'), pname: ix('자재명칭') }
+    if ([c.kind, c.code, c.proc, c.pcolor, c.pname].some(i => i < 0)) { setBusy(false); setMsg(h.includes('설비명') ? '월 가공실적 파일로 보여요 — ② 월 가공실적에 올려 주세요' : '데이터링크 가공비 쿼리 결과 파일이 아니에요 (단품(재공)코드·자재코드·자재명칭 열 필요)'); return }
+    const m = new Map<string, any[]>()
+    for (const r of rows.slice(1)) {
+      if (!r[c.code] || r[c.kind] === '재공' || (c.type >= 0 && r[c.type] && r[c.type] !== '가공비')) continue
+      const product = r[c.code].trim().toUpperCase(), color = (c.color >= 0 ? r[c.color] ?? '' : '').trim().toUpperCase(), proc = (r[c.proc] ?? '').trim().toUpperCase()
+      if (!proc) continue
+      const k = product + '|' + color + '|' + proc
+      const price = r[c.price] ?? ''
+      const prev = m.get(k)
+      if (prev && (prev[8] !== '' || price === '')) continue // 같은 제품·색상·공정이 겹치면 단가 있는 행 우선
+      // 자재컬러가 빈 행 = 조립라인(라인]T80 등), 나머지 = 재공 공정
+      m.set(k, [product, color, r[c.name] ?? '', r[c.kind], proc, r[c.pname] ?? '', (r[c.pcolor] ?? '') === '' ? '라인' : '공정', r[c.qty] ?? '', price])
+    }
+    const all = Array.from(m.values())
+    if (!all.length) { setBusy(false); setMsg('넣을 행이 없어요'); return }
+    for (let i = 0; i < all.length; i += 10000) {
+      setMsg(`올리는 중… ${Math.min(i + 10000, all.length).toLocaleString()}/${all.length.toLocaleString()}`)
+      const r = await fetch('/api/st/procs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reset: i === 0, file_name: f.name, rows: all.slice(i, i + 10000) }) })
+        .then(r => r.json()).catch(() => null)
+      if (!r?.ok) { setBusy(false); setMsg(`${r?.error ?? '저장 실패'} — 중간에 멈췄어요. 파일을 다시 올려 주세요 (처음부터 새로 채워요)`); return }
+    }
+    setBusy(false); setMsg(`완료: 제품(색상)-공정 ${all.length.toLocaleString()}건`); load(); onDone()
+  }
+  return (
+    <div>
+      <div className="text-xs text-gray-500 mb-1">가공비 데이터 (데이터링크 쿼리 결과)</div>
+      <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-gray-900'}`}>가공비 CSV 올리기
+        <input type="file" accept=".csv,.txt" onChange={onFile} disabled={busy} className="hidden" /></label>
+      <p className="text-xs text-gray-500 mt-1">{sum ? `제품 ${sum.products.toLocaleString()}개(색상 ${sum.variants.toLocaleString()}) · 연결 ${sum.links.toLocaleString()}건 · 공정 ${sum.procs.toLocaleString()} · 라인 ${sum.lines}${sum.updated_at ? ` · 최근 ${dt(sum.updated_at)}` : ''}` : ''}</p>
+      {msg && <p className="text-xs text-gray-700 mt-1">{msg}</p>}
+    </div>
+  )
+}
+
+
+// ───────────────────────── AI 영상 분석 (Gemini) ─────────────────────────
+type AiRow = { cycle: number; wp_no: number; wp_name: string; seq: number; element_name: string; start_sec: number; end_sec: number; waste: string; value_class: string; prep: string; note: string }
+type AiJob = { job_id: number; video_url: string; context: string | null; model: string | null; status: string; result: { cycles: { cycle: number; complete: boolean; note?: string }[]; rows: AiRow[]; summary?: string } | null; error: string | null; created_at: string; finished_at: string | null }
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
+/** 요소작업 이름 비슷한 정도 (글자 2개 묶음 겹침, 0~1) */
+function sim(a: string, b: string) {
+  const g = (s: string) => { const t = s.replace(/[\s()·,./-]/g, ''); const o = new Set<string>(); for (let i = 0; i < t.length - 1; i++) o.add(t.slice(i, i + 2)); return o }
+  const x = g(a), y = g(b); if (!x.size || !y.size) return 0
+  let n = 0; x.forEach(v => { if (y.has(v)) n++ })
+  return (2 * n) / (x.size + y.size)
+}
+const ytId = (u: string) => (String(u).match(/(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/) ?? [])[1] ?? null
+
+function AiTab({ st, onApplied }: { st: St; onApplied: () => void }) {
+  const [d, setD] = useState<any>(null)
+  const [url, setUrl] = useState(st.video_url ?? '')
+  const [ctx, setCtx] = useState('')
+  const [model, setModel] = useState('')
+  const [msg, setMsg] = useState('')
+  const [sel, setSel] = useState<number | null>(null)
+  async function load() {
+    const r = await api(`/api/st/${encodeURIComponent(st.st_code)}/ai`); setD(r)
+    if (r.ok && sel == null && r.jobs.length) setSel(r.jobs[0].job_id)
+  }
+  useEffect(() => { load() }, [st.st_code])
+  const running = d?.jobs?.some((j: AiJob) => j.status === '분석 중')
+  useEffect(() => { if (!running) return; const t = setInterval(load, 5000); return () => clearInterval(t) }, [running])
+
+  async function start() {
+    setMsg('분석 요청 중…')
+    const r = await api(`/api/st/${encodeURIComponent(st.st_code)}/ai`, 'POST', { video_url: url, context: ctx, model: model || undefined })
+    if (!r.ok) { setMsg(r.error ?? '실패'); return }
+    setMsg('분석을 시작했어요. 긴 영상은 몇 분 걸려요 — 이 화면을 닫아도 서버에서 계속돼요'); setSel(r.job_id); load()
+  }
+  if (!d) return <p className="text-sm text-gray-400">불러오는 중…</p>
+  if (d.needsMigration) return (
+    <div className="bg-white rounded-xl p-4 shadow-sm text-sm">AI 분석 표가 아직 없어요. <button className="underline" onClick={async () => { await api('/api/st/setup', 'POST', {}); load() }}>DB 준비하기(추가 항목)</button></div>)
+  const job: AiJob | undefined = d.jobs?.find((j: AiJob) => j.job_id === sel)
+  return (
+    <div className="space-y-4">
+      <div className="bg-white rounded-xl p-4 shadow-sm space-y-3">
+        <p className="text-xs text-gray-500">유튜브 <b>공개</b> 영상을 Gemini가 보고 회차·WP·요소작업·시작/완료 시각 초안을 만들어요. 사람은 아래에서 검토·이름 수정 후 [요소작업으로 적용]만 하면 돼요. 영상은 구글로 보내져 분석돼요.</p>
+        {!d.configured && <p className="text-sm text-amber-700">서버에 GEMINI_API_KEY가 아직 없어요 — 관리자가 AI 스튜디오에서 키를 받아 서버 환경변수에 넣어야 분석할 수 있어요.</p>}
+        <div className="grid md:grid-cols-[2fr_3fr] gap-3">
+          <label className="block"><span className="text-xs text-gray-500">유튜브 링크 (공개)</span>
+            <input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://youtu.be/…" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="block"><span className="text-xs text-gray-500">촬영 메모 (회차·빠진 구간 등 — 정확도가 올라가요)</span>
+            <input value={ctx} onChange={e => setCtx(e.target.value)} placeholder="예: 1회차 중반부 시작, 2회차 풀사이클, 3회차 후반부 중단 / 1인 셀" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+        </div>
+        <div className="flex gap-2 items-center flex-wrap">
+          <button onClick={start} disabled={running || !d.configured} className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm disabled:bg-gray-400">{running ? '분석 중…' : 'AI 분석 시작'}</button>
+          <input value={model} onChange={e => setModel(e.target.value)} placeholder="모델 (비우면 서버 기본값)" className="w-56 border border-gray-200 rounded-lg px-3 py-2 text-xs" />
+          {msg && <span className="text-sm text-gray-600">{msg}</span>}
+        </div>
+        {!!d.jobs?.length && (
+          <div className="flex gap-1.5 flex-wrap text-xs">
+            {d.jobs.map((j: AiJob) => <button key={j.job_id} onClick={() => setSel(j.job_id)}
+              className={`border rounded-full px-2.5 py-1 ${sel === j.job_id ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200'}`}>
+              #{j.job_id} {dt(j.created_at)} · {j.status}</button>)}
+          </div>)}
+      </div>
+      {job?.status === '분석 중' && <p className="text-sm text-gray-500">분석 중이에요… (5초마다 확인)</p>}
+      {job?.status === '실패' && <p className="text-sm text-red-600">실패: {job.error}</p>}
+      {job?.result && <AiReview key={job.job_id} st={st} job={job} onApplied={() => { load(); onApplied() }} />}
+    </div>
+  )
+}
+
+function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () => void }) {
+  const res = job.result!
+  const rows = res.rows
+  const cycles = Array.from(new Set(rows.map(r => r.cycle))).sort((a, b) => a - b)
+  const info = (c: number) => res.cycles?.find(x => x.cycle === c)
+  const cnt = (c: number) => rows.filter(r => r.cycle === c).length
+  const [base, setBase] = useState(() => (cycles.filter(c => info(c)?.complete).sort((a, b) => cnt(b) - cnt(a))[0] ?? [...cycles].sort((a, b) => cnt(b) - cnt(a))[0]))
+  const [use, setUse] = useState<Record<number, boolean>>(() => Object.fromEntries(cycles.map(c => [c, true])))
+  const [seek, setSeek] = useState<number | null>(null)
+  const [names, setNames] = useState<Record<string, string>>({})
+  const [drop, setDrop] = useState<Record<string, boolean>>({})
+  const [status, setStatus] = useState('측정'); const [msg, setMsg] = useState('')
+  const dur = (r: AiRow) => Math.round((r.end_sec - r.start_sec) * 10) / 10
+  const tmpl = rows.filter(r => r.cycle === base).sort((a, b) => a.start_sec - b.start_sec)
+  // 회차마다 AI가 나눈 방식이 조금씩 달라서(합치거나 쪼갬) 순번만이 아니라 같은 WP 안에서 이름이 가장 비슷한 줄과 짝짓는다
+  const match = (t: AiRow, c: number) => {
+    if (c === t.cycle) return t
+    const cand = rows.filter(r => r.cycle === c && r.wp_no === t.wp_no)
+    let best: AiRow | undefined, bs = 0
+    for (const r of cand) { const v = sim(r.element_name, t.element_name) + (r.seq === t.seq ? 0.1 : 0); if (v > bs) { bs = v; best = r } }
+    return bs >= 0.45 ? best : undefined
+  }
+  const key = (t: AiRow) => `${t.wp_no}-${t.seq}`
+  const wps = Array.from(new Set(rows.map(r => r.wp_no))).sort((a, b) => a - b)
+  const wpName = (w: number) => rows.find(r => r.wp_no === w)?.wp_name ?? ''
+  const wpSum = (w: number, c: number) => rows.filter(r => r.cycle === c && r.wp_no === w).reduce((s, r) => s + dur(r), 0)
+  const vid = ytId(job.video_url)
+  // 기준 회차와 50% 넘게 다르면 AI가 범위를 다르게 묶은 것 → 평균에서 뺌 (주황색)
+  const off = (t: AiRow, r: AiRow) => r !== t && Math.abs(dur(r) - dur(t)) > 0.5 * Math.max(dur(t), 1)
+  const elements = tmpl.filter(t => !drop[key(t)]).map(t => {
+    const vals = cycles.filter(c => use[c]).map(c => match(t, c)).filter(r => r && !off(t, r)).map(r => dur(r!))
+    const sec = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length * 10) / 10 : dur(t)
+    return { wp_no: t.wp_no, wp_name: t.wp_name, element_name: (names[key(t)] ?? t.element_name).trim(), sec, meas: vals.length ? vals : [dur(t)], meas_excluded: (vals.length ? vals : [0]).map(() => false), waste: t.waste === '-' ? null : t.waste, value_class: t.value_class, note: t.note }
+  })
+  const W2 = elements.reduce((s, e) => s + e.sec, 0)
+  async function apply() {
+    if (!confirm(`요소작업 ${elements.length}개(정미 W ${f1(W2)}초)를 새 버전으로 저장할까요?\n기존 버전은 이력에 남아요.`)) return
+    setMsg('저장 중…')
+    const r = await api(`/api/st/${encodeURIComponent(st.st_code)}/elements`, 'PUT', {
+      reason: `AI 영상 분석 #${job.job_id} 초안 검토 적용 (기준 ${base}회차, 평균 ${cycles.filter(c => use[c]).join('·')}회차)`, status,
+      method: 'AI 영상 분석 + 검토', source: job.video_url, elements })
+    if (!r.ok) { setMsg(r.error); return }
+    await api(`/api/st/${encodeURIComponent(st.st_code)}/ai`, 'POST', { job_id: job.job_id, applied: true })
+    setMsg(`v${r.version_no}로 저장했어요 — 인원별 편성 탭에서 다시 편성·확정하세요`); onApplied()
+  }
+  return (
+    <div className="space-y-4">
+      <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4">
+        <div className="bg-black rounded-xl overflow-hidden aspect-video">
+          {vid && <iframe key={seek ?? -1} className="w-full h-full" src={`https://www.youtube.com/embed/${vid}?start=${Math.max(0, Math.floor(seek ?? 0))}${seek != null ? '&autoplay=1' : ''}`} allow="autoplay; encrypted-media" allowFullScreen title="작업 영상" />}
+        </div>
+        <div className="bg-white rounded-xl p-4 shadow-sm text-sm space-y-3">
+          <div className="text-xs text-gray-500">#{job.job_id} · {job.model ?? ''} · {job.context ?? ''}</div>
+          <table className="w-full text-xs">
+            <thead className="text-gray-500"><tr><th className="text-left">회차</th><th className="text-left">촬영</th><th className="text-right">요소</th><th className="text-right">합계(초)</th><th>평균에 포함</th><th>기준</th></tr></thead>
+            <tbody>{cycles.map(c => (
+              <tr key={c} className="border-t border-gray-100">
+                <td className="py-1">{c}회차</td><td className={info(c)?.complete ? 'text-green-700' : 'text-amber-700'}>{info(c)?.complete ? '전체' : '일부'} <span className="text-gray-400">{info(c)?.note ?? ''}</span></td>
+                <td className="text-right">{cnt(c)}</td><td className="text-right tabular-nums">{f1(rows.filter(r => r.cycle === c).reduce((s, r) => s + dur(r), 0))}</td>
+                <td className="text-center"><input type="checkbox" checked={!!use[c]} onChange={e => setUse({ ...use, [c]: e.target.checked })} /></td>
+                <td className="text-center"><input type="radio" checked={base === c} onChange={() => setBase(c)} /></td>
+              </tr>))}</tbody>
+          </table>
+          <table className="w-full text-xs">
+            <thead className="text-gray-500"><tr><th className="text-left">WP</th>{cycles.map(c => <th key={c} className="text-right">{c}회</th>)}</tr></thead>
+            <tbody>{wps.map(w => <tr key={w} className="border-t border-gray-100"><td className="py-0.5">WP{w} {wpName(w)}</td>{cycles.map(c => <td key={c} className="text-right tabular-nums">{wpSum(w, c) ? f1(wpSum(w, c)) : '—'}</td>)}</tr>)}</tbody>
+          </table>
+          {res.summary && <p className="text-xs text-gray-600 whitespace-pre-line">{res.summary}</p>}
+        </div>
+      </div>
+      <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
+        <div className="px-4 pt-3 text-xs text-gray-500">기준 {base}회차의 요소작업 목록으로 만들고, 체크한 회차의 시간을 평균내요 (규칙 ①). <span className="text-amber-600">주황색 줄그은 값</span>은 AI가 그 회차를 다른 범위로 묶어 기준과 50% 넘게 달라 평균에서 뺐어요. 시각을 누르면 영상이 그 장면부터 재생돼요. 이름은 바로 고칠 수 있고, 빼고 싶은 줄은 체크를 풀어요.</div>
+        <table className="w-full text-sm mt-2">
+          <thead className="text-xs text-gray-500 bg-gray-50"><tr>
+            {['적용', 'WP', '요소작업', '가치', '낭비요소', ...cycles.map(c => `${c}회 (초)`), '평균', '메모'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
+          </tr></thead>
+          <tbody>
+            {tmpl.map(t => {
+              const k = key(t); const el = elements.find(e => e.wp_no === t.wp_no && e.element_name === (names[k] ?? t.element_name).trim())
+              return (
+                <tr key={k} className={`border-t border-gray-100 ${drop[k] ? 'opacity-40' : ''}`}>
+                  <td className="px-2 py-1"><input type="checkbox" checked={!drop[k]} onChange={e => setDrop({ ...drop, [k]: !e.target.checked })} /></td>
+                  <td className="px-2 py-1 text-xs whitespace-nowrap">WP{t.wp_no}</td>
+                  <td className="px-1 py-1"><input value={names[k] ?? t.element_name} onChange={e => setNames({ ...names, [k]: e.target.value })} className="w-full min-w-[260px] border border-gray-200 rounded px-1 py-0.5" /></td>
+                  <td className="px-2 py-1"><span className={`text-xs px-1.5 rounded ${t.value_class === 'VA' ? 'bg-green-100 text-green-800' : t.value_class === 'BVA' ? 'bg-blue-100 text-blue-800' : 'bg-red-100 text-red-700'}`}>{t.value_class}</span></td>
+                  <td className="px-2 py-1 text-xs text-gray-500 whitespace-nowrap">{t.waste === '-' ? '' : t.waste}</td>
+                  {cycles.map(c => { const r = match(t, c); return (
+                    <td key={c} className={`px-2 py-1 text-right tabular-nums whitespace-nowrap ${!use[c] ? 'text-gray-300' : r && off(t, r) ? 'text-amber-600 line-through' : ''}`}>
+                      {r ? <button onClick={() => setSeek(r.start_sec)} className="hover:underline" title={`${mmss(r.start_sec)}~${mmss(r.end_sec)} 재생${off(t, r) ? ` — '${r.element_name}': 나눈 범위가 달라 평균에서 뺌` : ''}`}>{f1(dur(r))} <span className="text-[10px] text-gray-400">{mmss(r.start_sec)}</span></button> : '—'}
+                    </td>) })}
+                  <td className="px-2 py-1 text-right tabular-nums font-semibold">{el ? f1(el.sec) : ''}</td>
+                  <td className="px-2 py-1 text-xs text-gray-500 max-w-xs">{t.note}</td>
+                </tr>)
+            })}
+          </tbody>
+        </table>
+        <div className="p-3 flex gap-2 items-center flex-wrap border-t border-gray-100">
+          <span className="text-sm">요소작업 <b>{elements.length}</b>개 · 정미 W <b>{f1(W2)}초</b> <span className="text-gray-400">(지금 v{st.version?.version_no} {f1(st.elements.reduce((s, e) => s + e.sec, 0))}초)</span></span>
+          <select value={status} onChange={e => setStatus(e.target.value)} className="ml-auto border border-gray-200 rounded-lg px-2 py-2 text-sm">{['추정', '측정'].map(s => <option key={s}>{s}</option>)}</select>
+          <button onClick={apply} disabled={job.status === '적용'} className="bg-green-700 text-white rounded-lg px-4 py-2 text-sm disabled:bg-gray-400">{job.status === '적용' ? '적용됨' : '요소작업으로 적용 (새 버전)'}</button>
+          {msg && <span className="text-sm text-gray-600 w-full">{msg}</span>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 조립 ST에 묶을 단품코드 추천 — 시리즈표(출고량 CSV)에서 같은 시리즈 단품을 모두 보여 주고 체크로 넣고 빼기 */
+function CandidatePicker({ st, value, onChange }: { st: St; value: string; onChange: (v: string) => void }) {
+  const [d, setD] = useState<any>(null)
+  const [search, setSearch] = useState('')
+  const [q, setQ] = useState('')
+  const [custom, setCustom] = useState(false)   // 주문품·비규격 포함 여부 (기본: 숨김)
+  async function load(s = search.trim(), c = custom) {
+    const p = new URLSearchParams(); if (s) p.set('q', s); if (c) p.set('custom', '1')
+    setD(await api(`/api/st/${encodeURIComponent(st.st_code)}/candidates${p.toString() ? `?${p}` : ''}`))
+  }
+  useEffect(() => { load('', false) }, [st.st_code])
+  const parse = (v: string) => new Set(v.split(',').map(s => s.trim().toUpperCase()).filter(Boolean))
+  const sel = parse(value)
+  // 드래그 중에는 화면이 다시 그려지기 전에 이벤트가 이어 와서, 최신 선택값을 ref로 들고 있음
+  const cur = useRef(value); cur.current = value
+  const setMany = (codes: string[], on: boolean) => {
+    const n = parse(cur.current); codes.forEach(c => on ? n.add(c) : n.delete(c))
+    const v = Array.from(n).join(', '); cur.current = v; onChange(v)
+  }
+  const set = (codes: Set<string>) => { const v = Array.from(codes).join(', '); cur.current = v; onChange(v) }
+  const toggle = (c: string) => setMany([c], !parse(cur.current).has(c))
+  const items: any[] = (d?.items ?? []).filter((x: any) => !q || `${x.item_code} ${x.item_name ?? ''}`.toLowerCase().includes(q.toLowerCase()))
+  // 마우스로 여러 개: 누른 채 끌면 지나간 줄을 모두 같은 상태로, Shift+클릭이면 마지막으로 누른 줄부터 여기까지 한 번에
+  const drag = useRef<{ on: boolean; value: boolean }>({ on: false, value: true })
+  const anchor = useRef<number | null>(null)
+  useEffect(() => { const up = () => { drag.current.on = false }; window.addEventListener('mouseup', up); return () => window.removeEventListener('mouseup', up) }, [])
+  const down = (i: number, e: React.MouseEvent) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const c = items[i].item_code, v = !parse(cur.current).has(c)
+    if (e.shiftKey && anchor.current != null) {
+      const [a, b] = [Math.min(anchor.current, i), Math.max(anchor.current, i)]
+      setMany(items.slice(a, b + 1).map(x => x.item_code), v)
+    } else setMany([c], v)
+    drag.current = { on: true, value: v }
+    anchor.current = i
+  }
+  const enter = (i: number) => { if (drag.current.on) setMany([items[i].item_code], drag.current.value) }
+  return (
+    <div className="md:col-span-2 border border-gray-200 rounded-lg p-3 bg-gray-50">
+      <div className="flex items-center gap-2 flex-wrap text-sm">
+        <b>추천 단품코드</b>
+        <span className="text-xs text-gray-500">{d?.ok ? (d.q ? `'${d.q}' 검색 ${d.items.length}개` : `시리즈 ${d.series?.join(', ') || '—'} · ${d.items.length}개 (출고 = 출고량 CSV, ERP = 가공비 데이터의 같은 조립라인 단품)`) : d?.needsMigration ? 'DB 준비가 필요해요' : '불러오는 중…'}</span>
+        <form onSubmit={e => { e.preventDefault(); load(search.trim()) }} className="ml-auto flex gap-1">
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="코드·이름으로 더 찾기 (예: T800, 아마존)" className="w-56 border border-gray-200 rounded px-2 py-1 text-xs" />
+          <button className="text-xs border border-gray-300 rounded px-2 py-1 bg-white">찾기</button>
+          {d?.q && <button type="button" onClick={() => { setSearch(''); load('') }} className="text-xs text-gray-500 px-1">추천으로</button>}
+        </form>
+        <label className="text-xs flex items-center gap-1 text-gray-600"><input type="checkbox" checked={custom} onChange={e => { setCustom(e.target.checked); load(search.trim(), e.target.checked) }} /> 주문품 포함</label>
+      </div>
+      {d?.ok && !d.items?.length && <p className="text-xs text-gray-500 mt-2">추천할 단품이 없어요 — 출고량·가공비 CSV를 올렸는지, 시리즈가 맞는지 확인하거나 오른쪽에서 검색해 보세요.</p>}
+      {!!d?.items?.length && (
+        <>
+          <div className="flex gap-2 items-center mt-2 text-xs">
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="코드·이름으로 거르기 (예: HLDA, 수출)" className="w-56 border border-gray-200 rounded px-2 py-1" />
+            <button type="button" onClick={() => { const n = new Set(sel); items.filter(x => !x.bound?.length).forEach(x => n.add(x.item_code)); set(n) }} className="border border-gray-300 rounded px-2 py-1 bg-white">보이는 것 모두 넣기 ({items.filter(x => !x.bound?.length).length})</button>
+            <button type="button" onClick={() => { const n = new Set(sel); items.forEach(x => n.delete(x.item_code)); set(n) }} className="border border-gray-300 rounded px-2 py-1 bg-white">보이는 것 빼기</button>
+            {!custom && d?.hiddenCustom > 0 && <span className="text-gray-400">주문품·비규격 {d.hiddenCustom}개 숨김</span>}
+            {Array.from(sel).filter(c => isCustomCode(c)).length > 0 && (
+              <button type="button" onClick={() => set(new Set(Array.from(sel).filter(c => !isCustomCode(c))))} className="border border-amber-300 text-amber-800 rounded px-2 py-1 bg-amber-50">
+                선택에서 주문품 {Array.from(sel).filter(c => isCustomCode(c)).length}개 빼기</button>)}
+            <span className="text-gray-500 ml-auto">선택 {sel.size}개</span>
+          </div>
+          <div className="mt-2 max-h-56 overflow-auto grid sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-0.5 bg-white rounded border border-gray-100 p-2">
+            {items.map((x, i) => (
+              <div key={x.item_code} onMouseDown={e => down(i, e)} onMouseEnter={() => enter(i)}
+                className={`flex items-center gap-2 text-xs py-0.5 px-1 rounded cursor-pointer select-none ${sel.has(x.item_code) ? 'bg-blue-50' : 'hover:bg-gray-50'} ${x.bound?.length ? 'text-gray-400' : ''}`}>
+                <input type="checkbox" className="pointer-events-none" checked={sel.has(x.item_code)} onChange={() => toggle(x.item_code)} aria-label={x.item_code} />
+                <span className="font-mono">{x.item_code}</span>
+                <span className={`text-[10px] px-1 rounded ${String(x.src).includes('출고') ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>{x.src}</span>
+                <span className="truncate text-gray-500">{x.item_name}</span>
+                {x.bound?.length ? <span className="text-amber-700 whitespace-nowrap">· {x.bound.join(',')}에 묶임</span> : null}
+              </div>))}
+          </div>
+          <p className="text-xs text-gray-400 mt-1"><b className="text-gray-600">여러 개 한 번에:</b> 누른 채로 끌면 지나간 줄이 모두 체크(또는 해제)되고, 하나를 누른 뒤 <b className="text-gray-600">Shift+클릭</b>하면 그 사이가 한 번에 바뀌어요. 단품코드는 색상을 뗀 코드라 하나로 모든 색상이 묶여요. 체크한 단품이 위 칸에 들어가요. 저장해야 반영돼요. 다른 조립 ST에 이미 묶인 단품은 회색이에요(같이 묶으면 두 조립 ST에 모두 나와요).</p>
+        </>
+      )}
+    </div>
+  )
+}

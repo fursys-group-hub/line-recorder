@@ -1,0 +1,51 @@
+import { NextRequest, NextResponse } from 'next/server'
+import pool from '@/lib/db'
+import { NEEDS_MIGRATION, loadSt, loadRecords, assemblyFor } from '@/lib/st-db'
+
+export const dynamic = 'force-dynamic'
+
+// ?q=            단품 찾기 (가공비 데이터 + ST 단품코드 묶음 + 시리즈표)
+// ?code=&color=  단품 한 개: 필요한 공정(ERP 가공비) + 조립 ST + 공정 ST + 라인레코더 기록
+export async function GET(req: NextRequest) {
+  const sp = new URL(req.url).searchParams
+  const q = (sp.get('q') ?? '').trim()
+  const code = (sp.get('code') ?? '').trim().toUpperCase()
+  let color = (sp.get('color') ?? '').trim().toUpperCase()
+  try {
+    if (!code) {
+      if (!q) return NextResponse.json({ ok: true, products: [] })
+      const { rows } = await pool.query(
+        `select product_code, max(product_name) as product_name from (
+           select product_code, product_name from st_product_proc where product_code ilike $1 or product_name ilike $2
+           union all select unnest(product_codes), null from st_item
+           union all select item_code, item_name from st_code_series where item_code ilike $1 or item_name ilike $2
+         ) x where product_code ilike $1 or product_name ilike $2
+         group by product_code order by product_code limit 60`, [`${q}%`, `%${q}%`])
+      return NextResponse.json({ ok: true, products: rows })
+    }
+    const wage = Number((await pool.query(`select value from st_setting where key = 'wage_rate'`)).rows[0]?.value) || 6.62
+    const colors = (await pool.query(
+      `select product_color, count(*)::int as procs from st_product_proc where product_code = $1 group by product_color order by product_color`, [code])).rows
+    if (!color || !colors.some((c: any) => c.product_color === color)) color = colors[0]?.product_color ?? ''
+    const meta = (await pool.query(`select series, item_name from st_code_series where item_code = $1`, [code])).rows[0] ?? null
+    const procs = (await pool.query(
+      `select pp.proc_code, p.proc_name, p.kind, pp.qty::float8 as qty, pp.unit_price::float8 as unit_price,
+              pp.product_name, ls.line_name, ls.base_headcount
+       from st_product_proc pp join st_proc p using (proc_code)
+       left join st_line_std ls on ls.line_code = pp.proc_code
+       where pp.product_code = $1 and pp.product_color = $2
+       order by (p.kind = '라인') desc, pp.proc_code`, [code, color])).rows
+    const assembly = await loadSt(await assemblyFor(code))
+    const procCodes = procs.filter(p => p.kind === '공정').map(p => p.proc_code)
+    const procSt = await loadSt(procCodes)
+    const records = await loadRecords([code, ...procCodes])
+    return NextResponse.json({
+      ok: true, code, color, colors, wage, series: meta?.series ?? null,
+      product_name: procs[0]?.product_name ?? meta?.item_name ?? null,
+      procs, assembly, procSt, records,
+    })
+  } catch (e: any) {
+    if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })
+    return NextResponse.json({ ok: false, error: '조회 실패' }, { status: 500 })
+  }
+}

@@ -1,0 +1,82 @@
+import { NextRequest, NextResponse } from 'next/server'
+import pool from '@/lib/db'
+
+export const dynamic = 'force-dynamic'
+const NEEDS_MIGRATION = new Set(['42P01', '42703'])
+
+/** 'CH5200-A941L' → 'CH5200' (색상 뗀 단품코드). 라인레코더 item_code 와 같은 형태 */
+function baseCode(code: string) {
+  return code.trim().toUpperCase().split('-')[0]
+}
+
+// 단품코드↔시리즈 현황: 시리즈별 코드 수, 직접 추가한 신제품 목록, 검색
+export async function GET(req: NextRequest) {
+  const q = (new URL(req.url).searchParams.get('q') ?? '').trim()
+  try {
+    const summary = await pool.query(
+      `select count(*)::int as codes, count(distinct upper(series))::int as series,
+              count(*) filter (where source = '직접 추가')::int as manual, max(updated_at) as updated_at
+       from st_code_series`)
+    const manual = await pool.query(
+      `select item_code, series, item_name, updated_at from st_code_series
+       where source = '직접 추가' order by updated_at desc limit 100`)
+    const found = q
+      ? (await pool.query(
+          `select item_code, series, item_name, source from st_code_series
+           where item_code ilike $1 or series ilike $1 or item_name ilike $1 order by item_code limit 50`, [`%${q}%`])).rows
+      : []
+    return NextResponse.json({ ok: true, summary: summary.rows[0], manual: manual.rows, found })
+  } catch (e: any) {
+    if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })
+    return NextResponse.json({ ok: false, error: '조회 실패' }, { status: 500 })
+  }
+}
+
+// 등록: { rows:[{code, series, name}], source:'출고량'|'직접 추가' }
+// - 출고량: CSV에서 읽은 전체 목록. 같은 코드는 시리즈·단품명을 최신으로 갱신 (직접 추가한 코드는 출고가 생기면 '출고량'으로 바뀜)
+// - 직접 추가: 출고 실적이 아직 없는 신제품
+export async function POST(req: NextRequest) {
+  const body = await req.json().catch(() => ({}))
+  const source = body.source === '직접 추가' ? '직접 추가' : '출고량'
+  const rows: { code: string; series: string; name?: string }[] = Array.isArray(body.rows) ? body.rows : []
+  const clean = new Map<string, { series: string; name: string | null }>()
+  for (const r of rows) {
+    const code = baseCode(String(r?.code ?? ''))
+    const series = String(r?.series ?? '').trim()
+    if (!/^[A-Z0-9]{2,30}$/.test(code) || !series || series.length > 60) continue
+    clean.set(code, { series, name: r?.name ? String(r.name).trim().slice(0, 200) : null })
+  }
+  if (!clean.size) return NextResponse.json({ ok: false, error: '넣을 수 있는 코드가 없어요 (코드·시리즈 확인)' }, { status: 400 })
+  if (clean.size > 20000) return NextResponse.json({ ok: false, error: '한 번에 2만 개까지 넣을 수 있어요' }, { status: 400 })
+
+  const codes = Array.from(clean.keys())
+  const series = codes.map(c => clean.get(c)!.series)
+  const names = codes.map(c => clean.get(c)!.name)
+  try {
+    const { rows: out } = await pool.query(
+      `insert into st_code_series (item_code, series, item_name, source)
+       select * , $4::text from unnest($1::text[], $2::text[], $3::text[])
+       on conflict (item_code) do update set
+         series = excluded.series,
+         item_name = coalesce(excluded.item_name, st_code_series.item_name),
+         source = excluded.source,
+         updated_at = now()
+       returning (xmax = 0) as inserted`, [codes, series, names, source])
+    const inserted = out.filter(r => r.inserted).length
+    return NextResponse.json({ ok: true, inserted, updated: out.length - inserted })
+  } catch (e: any) {
+    if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })
+    return NextResponse.json({ ok: false, error: '저장 실패' }, { status: 500 })
+  }
+}
+
+// 직접 추가한 코드 삭제: ?code=
+export async function DELETE(req: NextRequest) {
+  const code = baseCode(new URL(req.url).searchParams.get('code') ?? '')
+  try {
+    await pool.query(`delete from st_code_series where item_code = $1 and source = '직접 추가'`, [code])
+    return NextResponse.json({ ok: true })
+  } catch {
+    return NextResponse.json({ ok: false, error: '삭제 실패' }, { status: 500 })
+  }
+}
