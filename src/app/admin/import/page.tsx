@@ -71,7 +71,7 @@ export default function ImportPage() {
   async function uploadBom() {
     setBomStatus('uploading')
     setBomProgress(0)
-    const BATCH = 1000
+    const BATCH = 5000
     const total = bomRows.length
     let totalMaterials = 0
     let totalBom = 0
