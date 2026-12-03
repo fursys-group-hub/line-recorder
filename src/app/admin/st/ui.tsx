@@ -528,9 +528,15 @@ export function CodePanel({ onChanged }: { onChanged: () => void }) {
     let ins = 0, upd = 0
     for (let i = 0; i < rows.length; i += 2000) {
       setMsg(`올리는 중… ${Math.min(i + 2000, rows.length)}/${rows.length}`)
-      const r = await fetch('/api/st/codes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: rows.slice(i, i + 2000), source }) })
+      const send = () => fetch('/api/st/codes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: rows.slice(i, i + 2000), source }) })
         .then(r => r.json()).catch(() => null)
-      if (!r?.ok) { setMsg(r?.error ?? '저장 실패'); return false }
+      let r = await send()
+      if (r?.needsMigration) {   // 새 칸(출고량 qty12 등)이 DB에 아직 없음 → DB 준비하기를 대신 실행하고 다시 시도
+        setMsg('DB에 새 칸을 추가하는 중…')
+        await fetch('/api/st/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null)
+        r = await send()
+      }
+      if (!r?.ok) { setMsg(r?.needsMigration ? 'DB 준비가 필요해요 — [오늘 현황]에서 DB 준비하기를 눌러 주세요' : (r?.error ?? '저장 실패')); return false }
       ins += r.inserted; upd += r.updated
     }
     setMsg(`완료: 새 코드 ${ins}개, 갱신 ${upd}개`); load(); onChanged(); return true
