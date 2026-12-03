@@ -15,7 +15,7 @@ export function youtubeWatchUrl(u: string): string | null {
   return m ? `https://www.youtube.com/watch?v=${m[1]}` : null
 }
 
-function prompt(o: { product: string; context: string; known: { wp_no: number | null; wp_name: string | null; element_name: string }[] }) {
+export function prompt(o: { product: string; context: string; known: { wp_no: number | null; wp_name: string | null; element_name: string }[] }) {
   const known = o.known.length
     ? `\n[기존 요소작업 목록 — 이름과 WP 구분을 되도록 그대로 사용]\n${o.known.map(e => `WP${e.wp_no ?? '-'} ${e.wp_name ?? ''} | ${e.element_name}`).join('\n')}\n`
     : ''
@@ -83,10 +83,59 @@ export async function analyzeVideo(o: { videoUrl: string; product: string; conte
   const text = (body?.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? '').join('')
   let result: AiResult
   try { result = JSON.parse(text) } catch { throw new Error('Gemini 응답을 읽지 못했어요 (JSON 아님)') }
+  return { model, result: tidy(result) }
+}
+
+function tidy(result: AiResult): AiResult {
   if (!Array.isArray(result?.rows) || !result.rows.length) throw new Error('요소작업이 비어 있어요')
   result.rows = result.rows
     .map(r => ({ ...r, start_sec: Number(r.start_sec), end_sec: Number(r.end_sec), waste: r.waste ?? '', prep: r.prep ?? '', note: r.note ?? '' }))
     .filter(r => Number.isFinite(r.start_sec) && Number.isFinite(r.end_sec) && r.end_sec >= r.start_sec)
     .sort((a, b) => a.start_sec - b.start_sec)
-  return { model, result }
+  if (!Array.isArray(result.cycles) || !result.cycles.length)
+    result.cycles = Array.from(new Set(result.rows.map(r => r.cycle))).sort((a, b) => a - b).map(c => ({ cycle: c, complete: true, note: '' }))
+  result.summary = result.summary ?? ''
+  return result
+}
+
+// ── API 키 없이: AI 스튜디오(웹)에서 직접 분석하고 결과를 붙여넣는 방식 ──
+/** AI 스튜디오에 붙여넣을 프롬프트. 결과는 아래 표 형식(| 구분)으로 받는다 */
+export function manualPrompt(o: { videoUrl: string; product: string; context: string; known: { wp_no: number | null; wp_name: string | null; element_name: string }[] }) {
+  return `영상: ${o.videoUrl}
+
+${prompt(o)}
+
+[출력 형식 — 반드시 이 형식만, 다른 설명 없이]
+첫 줄에 머리글, 그 아래 요소작업 한 줄씩. 칸은 | 로 구분하고 시작초·완료초는 영상 시작부터의 초(정수).
+회차|WP|WP이름|순번|요소작업|시작초|완료초|낭비요소|가치|준비|메모
+마지막에 "요약:" 으로 시작하는 줄에 summary를 쓰세요.`
+}
+
+const toSec = (v: string) => { const t = v.trim(); if (/^\d+:\d{1,2}(:\d{1,2})?$/.test(t)) return t.split(':').reduce((a, x) => a * 60 + Number(x), 0); return Number(t) }
+
+/** 붙여넣은 결과 읽기: JSON(분석 API와 같은 형식) 또는 | 구분 표
+ *  표 칸: 회차|WP|WP이름|순번|요소작업|시작|완료|낭비|가치|준비|메모  (WP이름 없는 10칸 표도 읽음). 시각은 초 또는 mm:ss */
+export function parseManual(text: string): AiResult {
+  const t = text.trim().replace(/^```(json)?/i, '').replace(/```$/, '').trim()
+  if (t.startsWith('{')) {
+    let j: AiResult
+    try { j = JSON.parse(t) } catch { throw new Error('JSON을 읽지 못했어요 — 결과 전체를 그대로 붙여넣어 주세요') }
+    return tidy(j)
+  }
+  const rows: AiRow[] = []; let summary = ''
+  for (const raw of t.split(/\r?\n/)) {
+    const tr = raw.trim()
+    const line = tr.startsWith('|') ? tr.slice(1).replace(/\|$/, '') : tr   // 마크다운 표(| … |)만 양끝 | 를 뗌 — 메모가 빈 줄 끝의 | 는 칸 구분이라 그대로
+    if (/^요약\s*[:：]/.test(line)) { summary = line.replace(/^요약\s*[:：]\s*/, ''); continue }
+    if (!line || line.startsWith('#') || /^[-|:\s]+$/.test(line)) continue
+    const c = line.split('|').map(x => x.trim())
+    if (c.length < 10 || !/^\d+$/.test(c[0])) continue                 // 머리글·설명 줄 건너뜀
+    const w = c.length >= 11 ? c : [c[0], c[1], `WP${c[1]}`, ...c.slice(2)]
+    const vc = (w[8] || '').toUpperCase()
+    rows.push({ cycle: Number(w[0]), wp_no: Number(w[1]) || 1, wp_name: w[2] || `WP${w[1]}`, seq: Number(w[3]) || rows.length + 1, element_name: w[4],
+      start_sec: toSec(w[5]), end_sec: toSec(w[6]), waste: w[7] || '', value_class: (vc === 'VA' || vc === 'BVA' || vc === 'NVA' ? vc : 'VA') as AiRow['value_class'],
+      prep: w[9] || '', note: w.slice(10).join(' | ') })
+  }
+  if (!rows.length) throw new Error('요소작업 줄을 찾지 못했어요 — "회차|WP|WP이름|순번|요소작업|시작초|완료초|…" 형식인지 확인해 주세요')
+  return tidy({ cycles: [], rows, summary })
 }

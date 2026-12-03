@@ -543,9 +543,13 @@ export function CodePanel({ onChanged }: { onChanged: () => void }) {
     const c = pickCols(rows)
     if (!c) { setMsg('CODE·시리즈 열을 찾지 못했어요. 그룹사 의자 출고량 파일인지 확인해 주세요'); return }
     let noSeries = 0
-    const uniq = new Map<string, { code: string; series: string; name?: string }>() // 색상 뗀 모델 단위로 한 번만
+    const uniq = new Map<string, { code: string; series: string; name?: string; qty: number }>() // 색상 뗀 모델 단위로 한 번만
+    // 최근 12개월 출고량 = 머리글이 'YYYY년 M월'인 열 중 마지막 12개 합 (시리즈별 ST 점검표의 '사용 코드' 판단)
+    const head = rows[c.start - 1] ?? []
+    const months = head.map((h, i) => (/^\d{4}년\s*\d{1,2}월$/.test(h.trim()) ? i : -1)).filter(i => i >= 0).slice(-12)
+    const qtyOf = (r: string[]) => months.reduce((s, i) => s + (Number(String(r[i] ?? '').replace(/[",\s]/g, '')) || 0), 0)
     const bySeries = new Map<string, string>()
-    const body = rows.slice(c.start).map(r => ({ code: (r[c.code] ?? '').trim(), series: (r[c.series] ?? '').trim(), name: c.name >= 0 ? (r[c.name] ?? '').trim() : '' }))
+    const body = rows.slice(c.start).map(r => ({ code: (r[c.code] ?? '').trim(), series: (r[c.series] ?? '').trim(), name: c.name >= 0 ? (r[c.name] ?? '').trim() : '', qty: qtyOf(r) }))
     for (const r of body) if (r.code && r.series) bySeries.set(r.code.toUpperCase().split('-')[0], r.series)
     for (const r of body) {
       if (!r.code) continue
@@ -553,7 +557,7 @@ export function CodePanel({ onChanged }: { onChanged: () => void }) {
       const series = r.series || bySeries.get((r.name.match(/^[A-Z0-9]+/i)?.[0] ?? '').toUpperCase()) || ''
       if (!series) { noSeries++; continue }
       const base = r.code.toUpperCase().split('-')[0]
-      uniq.set(base, { code: base, series, name: r.name || uniq.get(base)?.name })
+      uniq.set(base, { code: base, series, name: r.name || uniq.get(base)?.name, qty: (uniq.get(base)?.qty ?? 0) + r.qty })
     }
     const out = Array.from(uniq.values())
     if (!out.length) { setMsg('넣을 행이 없어요'); return }
@@ -790,18 +794,18 @@ function AiTab({ st, onApplied }: { st: St; onApplied: () => void }) {
     <div className="space-y-4">
       <div className="bg-white rounded-xl p-4 shadow-sm space-y-3">
         <p className="text-xs text-gray-500">유튜브 <b>공개</b> 영상을 Gemini가 보고 회차·WP·요소작업·시작/완료 시각 초안을 만들어요. 사람은 아래에서 검토·이름 수정 후 [요소작업으로 적용]만 하면 돼요. 영상은 구글로 보내져 분석돼요.</p>
-        {!d.configured && <p className="text-sm text-amber-700">서버에 GEMINI_API_KEY가 아직 없어요 — 관리자가 AI 스튜디오에서 키를 받아 서버 환경변수에 넣어야 분석할 수 있어요.</p>}
         <div className="grid md:grid-cols-[2fr_3fr] gap-3">
           <label className="block"><span className="text-xs text-gray-500">유튜브 링크 (공개)</span>
             <input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://youtu.be/…" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
           <label className="block"><span className="text-xs text-gray-500">촬영 메모 (회차·빠진 구간 등 — 정확도가 올라가요)</span>
             <input value={ctx} onChange={e => setCtx(e.target.value)} placeholder="예: 1회차 중반부 시작, 2회차 풀사이클, 3회차 후반부 중단 / 1인 셀" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
         </div>
+        {!d.configured ? <ManualAi st={st} url={url} ctx={ctx} onDone={(id) => { setSel(id); load() }} /> : (
         <div className="flex gap-2 items-center flex-wrap">
           <button onClick={start} disabled={running || !d.configured} className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm disabled:bg-gray-400">{running ? '분석 중…' : 'AI 분석 시작'}</button>
           <input value={model} onChange={e => setModel(e.target.value)} placeholder="모델 (비우면 서버 기본값)" className="w-56 border border-gray-200 rounded-lg px-3 py-2 text-xs" />
           {msg && <span className="text-sm text-gray-600">{msg}</span>}
-        </div>
+        </div>)}
         {!!d.jobs?.length && (
           <div className="flex gap-1.5 flex-wrap text-xs">
             {d.jobs.map((j: AiJob) => <button key={j.job_id} onClick={() => setSel(j.job_id)}
@@ -812,6 +816,45 @@ function AiTab({ st, onApplied }: { st: St; onApplied: () => void }) {
       {job?.status === '분석 중' && <p className="text-sm text-gray-500">분석 중이에요… (5초마다 확인)</p>}
       {job?.status === '실패' && <p className="text-sm text-red-600">실패: {job.error}</p>}
       {job?.result && <AiReview key={job.job_id} st={st} job={job} onApplied={() => { load(); onApplied() }} />}
+    </div>
+  )
+}
+
+/** API 키 없이: 프롬프트 복사 → AI 스튜디오(웹)에서 영상과 함께 실행 → 결과 붙여넣기 */
+const AI_STUDIO_URL = 'https://aistudio.google.com/prompts/new_chat'
+function ManualAi({ st, url, ctx, onDone }: { st: St; url: string; ctx: string; onDone: (jobId: number) => void }) {
+  const [text, setText] = useState('')
+  const [msg, setMsg] = useState('')
+  async function copyPrompt() {
+    if (!url.trim()) return setMsg('유튜브 링크를 먼저 넣어 주세요')
+    const r = await api(`/api/st/${encodeURIComponent(st.st_code)}/ai?prompt=1&video_url=${encodeURIComponent(url)}&context=${encodeURIComponent(ctx)}`)
+    if (!r.ok) return setMsg(r.error)
+    try { await navigator.clipboard.writeText(r.prompt); setMsg('프롬프트를 복사했어요 → AI 스튜디오에 붙여넣고 실행하세요') } catch { setMsg('복사가 막혔어요 — 브라우저 권한을 확인해 주세요') }
+  }
+  async function load() {
+    setMsg('읽는 중…')
+    const r = await api(`/api/st/${encodeURIComponent(st.st_code)}/ai`, 'POST', { manual: true, video_url: url, context: ctx, text })
+    if (!r.ok) return setMsg(r.error ?? '읽지 못했어요')
+    setMsg(`요소작업 ${r.rows}줄을 불러왔어요 — 아래에서 검토 후 [요소작업으로 적용]`); setText(''); onDone(r.job_id)
+  }
+  return (
+    <div className="border border-blue-200 bg-blue-50/40 rounded-lg p-3 space-y-2 text-sm">
+      <div className="font-medium">AI 스튜디오에서 직접 분석하기 <span className="text-xs text-gray-500 font-normal">(서버 API 키 없이)</span></div>
+      <ol className="text-xs text-gray-600 list-decimal pl-4 space-y-0.5">
+        <li>위에 유튜브 링크(공개)와 촬영 메모를 넣고 <b>[프롬프트 복사]</b></li>
+        <li><b>[AI 스튜디오 열기]</b> → 새 채팅에 붙여넣고 실행 (영상 링크가 프롬프트 첫 줄에 들어 있어요)</li>
+        <li>나온 결과 표를 통째로 복사해 아래 칸에 붙여넣고 <b>[결과 불러오기]</b></li>
+      </ol>
+      <div className="flex gap-2 flex-wrap">
+        <button onClick={copyPrompt} className="border border-gray-300 bg-white rounded-lg px-3 py-1.5 text-sm">프롬프트 복사</button>
+        <a href={AI_STUDIO_URL} target="_blank" rel="noopener noreferrer" className="border border-blue-300 bg-white text-blue-700 rounded-lg px-3 py-1.5 text-sm">AI 스튜디오 열기 ↗</a>
+      </div>
+      <textarea value={text} onChange={e => setText(e.target.value)} rows={5} placeholder={'결과 붙여넣기 — 예)\n회차|WP|WP이름|순번|요소작업|시작초|완료초|낭비요소|가치|준비|메모\n1|1|등판 준비|1|등판 지그 안착|0|8|-|VA|내준비|'}
+        className="w-full border border-gray-200 rounded-lg px-3 py-2 text-xs font-mono bg-white" />
+      <div className="flex gap-2 items-center">
+        <button onClick={load} disabled={!text.trim()} className="bg-gray-900 text-white rounded-lg px-4 py-1.5 text-sm disabled:bg-gray-400">결과 불러오기</button>
+        {msg && <span className="text-sm text-gray-700">{msg}</span>}
+      </div>
     </div>
   )
 }

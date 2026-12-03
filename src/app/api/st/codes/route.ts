@@ -38,13 +38,14 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const source = body.source === '직접 추가' ? '직접 추가' : '출고량'
-  const rows: { code: string; series: string; name?: string }[] = Array.isArray(body.rows) ? body.rows : []
-  const clean = new Map<string, { series: string; name: string | null }>()
+  const rows: { code: string; series: string; name?: string; qty?: number }[] = Array.isArray(body.rows) ? body.rows : []
+  const clean = new Map<string, { series: string; name: string | null; qty: number | null }>()
   for (const r of rows) {
     const code = baseCode(String(r?.code ?? ''))
     const series = String(r?.series ?? '').trim()
     if (!/^[A-Z0-9]{2,30}$/.test(code) || !series || series.length > 60) continue
-    clean.set(code, { series, name: r?.name ? String(r.name).trim().slice(0, 200) : null })
+    const qty = Number(r?.qty)
+    clean.set(code, { series, name: r?.name ? String(r.name).trim().slice(0, 200) : null, qty: Number.isFinite(qty) && r?.qty != null ? qty : null })
   }
   if (!clean.size) return NextResponse.json({ ok: false, error: '넣을 수 있는 코드가 없어요 (코드·시리즈 확인)' }, { status: 400 })
   if (clean.size > 20000) return NextResponse.json({ ok: false, error: '한 번에 2만 개까지 넣을 수 있어요' }, { status: 400 })
@@ -52,16 +53,18 @@ export async function POST(req: NextRequest) {
   const codes = Array.from(clean.keys())
   const series = codes.map(c => clean.get(c)!.series)
   const names = codes.map(c => clean.get(c)!.name)
+  const qtys = codes.map(c => clean.get(c)!.qty)
   try {
     const { rows: out } = await pool.query(
-      `insert into st_code_series (item_code, series, item_name, source)
-       select * , $4::text from unnest($1::text[], $2::text[], $3::text[])
+      `insert into st_code_series (item_code, series, item_name, source, qty12)
+       select c, s, n, $4::text, q from unnest($1::text[], $2::text[], $3::text[], $5::numeric[]) as t(c, s, n, q)
        on conflict (item_code) do update set
          series = excluded.series,
          item_name = coalesce(excluded.item_name, st_code_series.item_name),
          source = excluded.source,
+         qty12 = coalesce(excluded.qty12, st_code_series.qty12),
          updated_at = now()
-       returning (xmax = 0) as inserted`, [codes, series, names, source])
+       returning (xmax = 0) as inserted`, [codes, series, names, source, qtys])
     const inserted = out.filter(r => r.inserted).length
     return NextResponse.json({ ok: true, inserted, updated: out.length - inserted })
   } catch (e: any) {

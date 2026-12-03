@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 const MENU: { group: string; items: { href: string; label: string; ext?: boolean }[] }[] = [
   { group: '대시보드', items: [{ href: '/admin/home', label: '오늘 현황' }] },
   { group: '표준시간', items: [
+    { href: '/admin/check', label: '시리즈별 점검표' },
     { href: '/admin/st', label: '단품별 ST' },
     { href: '/admin/equip', label: '설비별 ST' },
     { href: '/admin/groups', label: '묶음 관리' },

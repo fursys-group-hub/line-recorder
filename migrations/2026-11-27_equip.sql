@@ -31,3 +31,6 @@ create table if not exists st_upload_log (
 
 -- 13) 새 조립라인 찾기용: 가공비에 처음 나온 때
 alter table st_proc add column if not exists first_seen timestamptz default now();
+
+-- 14) 시리즈별 ST 점검표: 최근 12개월 출고량 (출고량 CSV에서). 0보다 크면 '사용 코드'
+alter table st_code_series add column if not exists qty12 numeric;
