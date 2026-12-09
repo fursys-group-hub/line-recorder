@@ -88,6 +88,7 @@ export function Search({ onPick }: { onPick: (c: string) => void }) {
 // ───────────────────────── 단품 한 개 ─────────────────────────
 export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit: (c: string) => void; onChanged: () => void }) {
   const [d, setD] = useState<any>(null)
+  const [reg, setReg] = useState<{ p: any; target: string | null; erp: { n: number | null; sec: number | null; man: number | null } } | null>(null)   // 공정 ST 등록 입력 창
   async function load(c = '') { const r = await api(`/api/st/product?code=${encodeURIComponent(code)}&color=${encodeURIComponent(c)}`); setD(r) }
   useEffect(() => { load('') }, [code])
   if (!d) return <div className="bg-white rounded-xl p-5 shadow-sm text-sm text-gray-400">불러오는 중…</div>
@@ -98,12 +99,10 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
   const noAssembly = lineRows.length > 0 && lineRows.every((l: any) => l.no_st)
   const missing = procRows.filter((p: any) => !p.no_st && !procSt.some(s => s.st_code === p.proc_code)).length + (assembly.length || noAssembly ? 0 : 1)
 
-  async function newProcSt(p: any, target: string | null) {
-    const recs = records.filter(r => r.item_code === p.proc_code && r.st_seconds)
-    const def = recs.length ? (recs.reduce((s, r) => s + (r.st_seconds ?? 0), 0) / recs.length).toFixed(1) : ''
-    const v = prompt(`${p.proc_name}${target ? `\nST 대상 공정: ${target} (도장·쇼트 등 설비 공정은 빼고 이 공정의 작업만)` : ''}\n공정 ST(초, 1개 기준)를 넣어 주세요. 요소작업 세분화는 등록 후 '열기'에서 해요.${recs.length ? `\n라인레코더 기록 ${recs.length}건 평균: ${def}초` : ''}`, def)
-    if (v == null) return
-    const r = await api('/api/st', 'POST', { st_code: p.proc_code, kind: '공정', name: p.proc_name, sec: Number(v), method: '직접 입력' })
+  const recsOf = (p: any) => records.filter(r => r.item_code === p.proc_code && r.st_seconds)
+  async function newProcSt(p: any, v: number) {
+    setReg(null)
+    const r = await api('/api/st', 'POST', { st_code: p.proc_code, kind: '공정', name: p.proc_name, sec: v, method: '직접 입력' })
     if (!r.ok) return alert(r.error)
     load(d.color); onChanged()
   }
@@ -229,7 +228,7 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                       <td className="px-2 py-1.5 text-xs text-gray-500">{nrec ? `${nrec}건` : ''}</td>
                       <td className="px-2 py-1.5 text-right">{st
                         ? <button onClick={() => onEdit(st.st_code)} className="text-xs border border-gray-300 rounded px-2 py-0.5">열기</button>
-                        : p.no_st ? null : <button onClick={() => newProcSt(p, target)} className="text-xs border border-gray-300 rounded px-2 py-0.5 whitespace-nowrap">{target ? `${target} ST 등록` : 'ST 등록'}</button>}</td>
+                        : p.no_st ? null : <button onClick={() => setReg({ p, target, erp: { n: one1?.headcount ?? null, sec: one1?.std_sec ?? null, man: logMan ?? erpMan } })}className="text-xs border border-gray-300 rounded px-2 py-0.5 whitespace-nowrap">{target ? `${target} ST 등록` : 'ST 등록'}</button>}</td>
                     </tr>
                     {allSteps.length > 1 && allSteps.map((s: any) => (
                       <tr key={s.equip} className={`text-xs ${target && s.excluded ? 'text-gray-300' : 'text-gray-500'}`}>
@@ -254,8 +253,53 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
         <h3 className="font-semibold text-sm mb-2">③ 분석 내용 <span className="text-xs text-gray-400 font-normal">— 라인레코더 로트 마감 기록 (이 단품 + 위 공정 코드)</span></h3>
         <Records records={records} />
       </section>
+      {reg && (() => {
+        const recs = recsOf(reg.p)
+        return <StPrompt title={reg.p.proc_name} kind="공정" target={reg.target} erp={reg.erp}
+          rec={recs.length ? { n: recs.length, avg: recs.reduce((s, r) => s + (r.st_seconds ?? 0), 0) / recs.length } : null}
+          onOk={v => newProcSt(reg.p, v)} onCancel={() => setReg(null)} />
+      })()}
     </div>
   )
+}
+
+// ST 등록 입력 창: ERP 기준(인원·ST·공수)을 빨간색으로 보여 주고 ST(초)를 받음
+export function StPrompt({ title, sub, kind, target, erp, rec, onOk, onCancel }: {
+  title: string; sub?: string; kind: '가공' | '공정'; target?: string | null
+  erp: { n: number | null; sec: number | null; man: number | null }; rec?: { n: number; avg: number } | null
+  onOk: (sec: number) => void; onCancel: () => void
+}) {
+  const [v, setV] = useState(rec ? rec.avg.toFixed(1) : '')
+  const ok = Number(v) > 0
+  const has = erp.n != null || erp.sec != null || erp.man != null
+  return (
+    <div className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center" onClick={onCancel}>
+      <form onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); if (ok) onOk(Number(v)) }} className="bg-white rounded-xl shadow-xl p-5 w-[440px] space-y-3">
+        <div>
+          <div className="font-semibold">{title}</div>
+          {sub && <div className="text-xs text-gray-500">{sub}</div>}
+          {target && <div className="text-xs text-indigo-600 font-medium mt-0.5">ST 대상 공정: {target} — 도장·쇼트 등 설비 공정은 빼고 이 공정의 작업만</div>}
+        </div>
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2">
+          <div className="text-xs text-red-500 mb-1">ERP 기준 (생산일지 · 가공단가)</div>
+          {has ? (
+            <div className="grid grid-cols-3 gap-2 text-center">
+              {[['인원', erp.n != null ? `${erp.n}명` : '—'], ['ST (1개)', erp.sec != null ? `${f1(erp.sec)}초` : '—'], ['공수 (인·초)', erp.man != null ? f1(erp.man) : '—']].map(([k, x]) => (
+                <div key={k}><div className="text-[11px] text-red-400">{k}</div><div className="text-lg font-bold text-red-600 tabular-nums">{x}</div></div>))}
+            </div>) : <div className="text-sm text-red-600">ERP 기준값이 없어요</div>}
+        </div>
+        {rec && <div className="text-xs text-gray-600">라인레코더 기록 {rec.n}건 평균 <b>{f1(rec.avg)}초</b> (기본값으로 넣어 둠)</div>}
+        <label className="block">
+          <span className="text-sm">{kind} ST <span className="text-xs text-gray-500">(초, 1개 기준)</span></span>
+          <input autoFocus type="number" step="0.1" min="0" value={v} onChange={e => setV(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-lg tabular-nums" />
+        </label>
+        <p className="text-xs text-gray-500">요소작업·인원별 편성은 등록 후 '열기'에서 해요.</p>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onCancel} className="px-4 py-1.5 text-sm border border-gray-300 rounded-lg">취소</button>
+          <button disabled={!ok} className={`px-4 py-1.5 text-sm text-white rounded-lg ${ok ? 'bg-indigo-500' : 'bg-gray-300'}`}>등록</button>
+        </div>
+      </form>
+    </div>)
 }
 
 export function Records({ records }: { records: Rec[] }) {
@@ -808,6 +852,12 @@ ORDER BY g.제품코드, g.색상, g.설비명`,
     when: '월 1회 / 신규 품목 생겼을 때',
     path: 'EP 로그인 후 https://bi.fursys.com/#/views/1_5/1 접속 → CSV 다운로드',
     note: '태블로에서 CSV(유니코드 텍스트)로 내려받아 아래 "CSV 올리기"에 그대로 올리면 됨. 출고 없는 신제품은 직접 추가.',
+  },
+  {
+    title: '④ 시디즈 사별단품마스터목록 — 상/제품구분',
+    when: '신제품이 생길 때 / 시리즈별 점검표에 "마스터에 없는 코드"가 보일 때',
+    path: '데이터링크에서 시디즈 사별단품마스터목록 조회 → 결과 CSV 다운로드 → "사별단품마스터 CSV 올리기"',
+    note: '단품코드·상/제품구분 열만 있으면 돼요. 시리즈별 ST 점검표는 상/제품구분이 제품인 단품코드만 세요 (외주·수입·관계사상품 제외). 올릴 때마다 전체를 바꿔요.',
   },
 ]
 

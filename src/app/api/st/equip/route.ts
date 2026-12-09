@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
     else if (product) { where = `w.wip_code in (select proc_code from st_product_proc where product_code = $1)`; args = [product] }
     else return NextResponse.json({ ok: true, rows: [] })
     const { rows } = await pool.query(
-      `select w.wip_code, w.equip, w.last_date, coalesce(p.proc_name, w.part_name) as wip_name, e.plant, coalesce(e.excluded, false) as excluded,
+      `select w.wip_code, w.equip, w.last_date, w.headcount, w.std_sec::float8 as std_sec, coalesce(p.proc_name, w.part_name) as wip_name, e.plant, coalesce(e.excluded, false) as excluded,
               (select avg(unit_price)::float8 from st_product_proc pp where pp.proc_code = w.wip_code and pp.unit_price > 0) / ${wage} as erp_sec,
               ${ST_COLS}
        from st_wip_equip w left join st_proc p on p.proc_code = w.wip_code left join st_equip e on e.equip = w.equip

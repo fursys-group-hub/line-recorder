@@ -1,10 +1,10 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { api, f1, pct, Pill, Setup, Editor } from '../st/ui'
+import { api, f1, pct, Pill, Setup, Editor, StPrompt } from '../st/ui'
 import { FilterBar, Field, SearchSelect, TextBox } from '../filters'
 
 const ymd = (s: string | null) => s ? `${s.slice(2, 4)}.${+s.slice(4, 6)}.${+s.slice(6, 8)}` : ''
-type Row = { wip_code: string; equip: string; wip_name: string | null; plant: string | null; excluded: boolean; last_date: string | null; erp_sec: number | null
+type Row = { wip_code: string; equip: string; wip_name: string | null; plant: string | null; excluded: boolean; last_date: string | null; erp_sec: number | null; headcount: number | null; std_sec: number | null
   st: { st_code: string; grouped: boolean; status: string | null; version_no: number | null; balances: { headcount: number; cycle_sec: number | null; status: string; stale: boolean }[] } | null }
 
 // 설비(가공라인)별 ST: 설비 고르기 / 공정·설비 글자 / 단품코드 로 찾기 → 재공별 ST 상태, 열기·등록
@@ -18,6 +18,7 @@ export default function EquipPage() {
   const [rows, setRows] = useState<Row[] | null>(null)
   const [edit, setEdit] = useState<string | null>(null)
   const [need, setNeed] = useState(false)
+  const [reg, setReg] = useState<Row | null>(null)   // ST 등록 입력 창
   async function loadEquips() {
     const r = await api('/api/st/equip?list=1')
     if (r.needsMigration) return setNeed(true)
@@ -38,10 +39,9 @@ export default function EquipPage() {
   }, [])
   if (need) return <Setup onDone={() => { setNeed(false); loadEquips() }} />
 
-  async function register(r: Row) {
-    const v = prompt(`${r.wip_name ?? r.wip_code}\n설비 ${r.equip}\n가공 ST(초, 1개 기준)를 넣어 주세요. 요소작업·인원별 편성은 등록 후 '열기'에서 해요.${r.erp_sec ? `\nERP 공수 ${f1(r.erp_sec)}초` : ''}`, '')
-    if (v == null) return
-    const res = await api('/api/st', 'POST', { st_code: r.wip_code, kind: '공정', name: r.wip_name ?? r.wip_code, line: r.equip, sec: Number(v) || 0, method: '직접 입력' })
+  async function register(r: Row, v: number) {
+    setReg(null)
+    const res = await api('/api/st', 'POST', { st_code: r.wip_code, kind: '공정', name: r.wip_name ?? r.wip_code, line: r.equip, sec: v, method: '직접 입력' })
     if (!res.ok) return alert(res.error)
     search(); setEdit(r.wip_code)
   }
@@ -90,7 +90,7 @@ export default function EquipPage() {
                       <td className="px-3 py-2 text-xs text-gray-500">{ymd(r.last_date)}</td>
                       <td className="px-3 py-2 text-right">{r.st
                         ? <button onClick={() => setEdit(r.st!.st_code)} className="text-xs border border-gray-300 rounded px-2 py-0.5">열기</button>
-                        : <button onClick={() => register(r)} className="text-xs border border-gray-300 rounded px-2 py-0.5">ST 등록</button>}</td>
+                        : <button onClick={() => setReg(r)}className="text-xs border border-gray-300 rounded px-2 py-0.5">ST 등록</button>}</td>
                     </tr>)
                 })}
               </tbody>
@@ -98,6 +98,8 @@ export default function EquipPage() {
           <p className="px-4 py-2 text-xs text-gray-400">C/T = 한 개가 나오는 간격(가장 바쁜 작업자) · 공수 = C/T × 인원. ⇄ = 여러 설비를 거치는 재공 (ST는 재공코드당 1개)</p>
         </div>)}
       {edit && <Editor code={edit} onClose={() => { setEdit(null); search() }} />}
+      {reg && <StPrompt title={reg.wip_name ?? reg.wip_code} sub={`설비 ${reg.equip}`} kind="가공"
+        erp={{ n: reg.headcount, sec: reg.std_sec, man: reg.std_sec != null ? (reg.headcount ?? 1) * reg.std_sec : reg.erp_sec }} onOk={v => register(reg, v)} onCancel={() => setReg(null)} />}
     </div>
   )
 }

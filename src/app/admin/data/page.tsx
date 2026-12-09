@@ -72,7 +72,7 @@ function EquipImport({ onDone }: { onDone: () => void }) {
   )
 }
 
-// 시디즈 사별단품마스터목록(엑셀·CSV) → 상/제품구분. 시리즈별 ST 점검표가 '제품'만 집계해요
+// 시디즈 사별단품마스터목록(데이터링크 CSV, 엑셀도 됨) → 상/제품구분. 시리즈별 ST 점검표가 '제품'만 집계해요
 function MasterImport() {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
@@ -80,14 +80,19 @@ function MasterImport() {
     const f = e.target.files?.[0]; e.target.value = ''
     if (!f) return
     setBusy(true); setMsg('파일 읽는 중…')
-    const XLSX = await import('xlsx')
-    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' })
+    const buf = await f.arrayBuffer()
+    let sheets: any[][][]
+    if (/\.(xlsx|xls)$/i.test(f.name)) {   // 엑셀: 행이 많으면 시트가 여러 개로 나뉘어 있음
+      const XLSX = await import('xlsx')
+      const wb = XLSX.read(buf, { type: 'array' })
+      sheets = wb.SheetNames.map(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' }) as any[][])
+    } else sheets = [parseDelimited(decodeFile(buf))]   // 데이터링크 CSV (UTF-8/UTF-16/EUC-KR)
     const out: [string, string][] = []
-    for (const name of wb.SheetNames) {   // 행이 많으면 시트가 여러 개로 나뉘어 있음
-      const rows: any[][] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' })
-      const hi = rows.slice(0, 10).findIndex(r => r.some(x => String(x).trim() === '단품코드') && r.some(x => String(x).trim() === '상/제품구분'))
+    for (const rows of sheets) {
+      const clean = (x: any) => String(x).replace(/^﻿/, '').trim()
+      const hi = rows.slice(0, 10).findIndex(r => r.some(x => clean(x) === '단품코드') && r.some(x => clean(x) === '상/제품구분'))
       if (hi < 0) continue
-      const h = rows[hi].map(x => String(x).trim()), c = h.indexOf('단품코드'), t = h.indexOf('상/제품구분')
+      const h = rows[hi].map(clean), c = h.indexOf('단품코드'), t = h.indexOf('상/제품구분')
       for (const r of rows.slice(hi + 1)) if (r[c] && r[t]) out.push([String(r[c]).trim(), String(r[t]).trim()])
     }
     if (!out.length) { setBusy(false); setMsg('단품코드·상/제품구분 열을 찾지 못했어요. 사별단품마스터목록 파일인지 확인해 주세요'); return }
@@ -103,10 +108,10 @@ function MasterImport() {
   }
   return (
     <div className="bg-white rounded-xl p-5 shadow-sm">
-      <div className="text-sm font-semibold mb-2">사별단품마스터목록 <span className="text-xs text-gray-400 font-normal">신제품이 생길 때</span></div>
-      <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-indigo-500'}`}>사별단품마스터 엑셀 올리기
+      <div className="text-sm font-semibold mb-2">④ 사별단품마스터목록 <span className="text-xs text-gray-400 font-normal">데이터링크 · 신제품이 생길 때</span></div>
+      <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-indigo-500'}`}>사별단품마스터 CSV 올리기
         <input type="file" accept=".xlsx,.xls,.csv" onChange={onFile} disabled={busy} className="hidden" /></label>
-      <p className="text-xs text-gray-500 mt-1">시디즈 사별단품마스터목록의 <b>상/제품구분</b>을 읽어, 시리즈별 ST 점검표에서 <b>제품</b>만 세요 (상품은 제외). 올릴 때마다 전체를 바꿔요.</p>
+      <p className="text-xs text-gray-500 mt-1">데이터링크에서 받은 시디즈 사별단품마스터목록의 <b>상/제품구분</b>을 읽어, 시리즈별 ST 점검표에서 <b>제품</b>만 세요 (상품은 제외). 올릴 때마다 전체를 바꿔요.</p>
       {msg && <p className="text-xs text-gray-700 mt-1">{msg}</p>}
     </div>
   )
