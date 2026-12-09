@@ -50,11 +50,13 @@ function Icon({ name, className = 'w-4 h-4' }: { name: string; className?: strin
   )
 }
 
-function useStored<T>(key: string, init: T): [T, (v: T) => void, boolean] {
+// session = 창(탭)을 닫으면 지워짐, local = 계속 기억
+function useStored<T>(key: string, init: T, where: 'local' | 'session' = 'local'): [T, (v: T) => void, boolean] {
   const [v, setV] = useState<T>(init)
   const [ready, setReady] = useState(false)   // 저장값을 읽은 뒤에만 덮어씀
-  useEffect(() => { try { const s = localStorage.getItem(key); if (s) setV(JSON.parse(s)) } catch {} setReady(true) }, [key])
-  return [v, (x: T) => { setV(x); try { localStorage.setItem(key, JSON.stringify(x)) } catch {} }, ready]
+  const store = () => (where === 'session' ? sessionStorage : localStorage)
+  useEffect(() => { try { const s = store().getItem(key); if (s) setV(JSON.parse(s)) } catch {} setReady(true) }, [key])
+  return [v, (x: T) => { setV(x); try { store().setItem(key, JSON.stringify(x)) } catch {} }, ready]
 }
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -64,7 +66,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [folded, setFolded] = useStored('lr_side_folded', false)   // 넓은 화면에서 메뉴 접기
   const [closed, setClosed] = useStored<string[]>('lr_menu_closed', [])   // 접힌 그룹
   const [favs, setFavs] = useStored<string[]>('lr_favs', [])
-  const [tabs, setTabs, tabsReady] = useStored<string[]>('lr_tabs', [])
+  const [tabs, setTabs, tabsReady] = useStored<string[]>('lr_tabs', [], 'session')   // 열린 탭: 브라우저를 닫으면 정리
   const [favOnly, setFavOnly] = useState(false)
   const [q, setQ] = useState('')
   const [more, setMore] = useState(false)

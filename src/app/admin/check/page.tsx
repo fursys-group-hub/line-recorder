@@ -33,7 +33,6 @@ export default function CheckPage() {
 
   return (
     <div className="space-y-4 max-w-[1100px]">
-      <h1 className="text-lg font-semibold">시리즈별 ST 점검표</h1>
       <div className="grid gap-3 md:grid-cols-3">
         <Stat title="사용 코드 점검 진행률" big={`${pctOf(done, used)}%`} sub={`사용 코드 ${used.toLocaleString()}개 중 ${done.toLocaleString()}개 확정`} pct={pctOf(done, used)} />
         {d.hasQty && <Stat title="출고량 기준 진행률" big={`${pctOf(qtyDone, qty)}%`} sub={`최근 12개월 출고 ${qty.toLocaleString()}개 중 ${qtyDone.toLocaleString()}개분`} pct={pctOf(qtyDone, qty)} />}

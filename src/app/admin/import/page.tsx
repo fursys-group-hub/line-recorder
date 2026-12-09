@@ -104,7 +104,6 @@ export default function ImportPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-medium text-gray-900">데이터 가져오기</h1>
 
       {/* XLS */}
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">

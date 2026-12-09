@@ -11,7 +11,6 @@ export default function DataPage() {
   if (need) return <Setup onDone={() => { setNeed(false); loadLogs() }} />
   return (
     <div className="space-y-4 max-w-[1100px]">
-      <h1 className="text-lg font-semibold">데이터 올리기</h1>
       <p className="text-sm text-gray-500">데이터링크에서 쿼리를 실행해 받은 CSV를 그대로 올려요. 쿼리는 아래 [데이터 가져오기 안내]에서 복사할 수 있어요. (ERP API는 나중에 연결)</p>
       <div className="bg-white rounded-xl p-5 shadow-sm grid gap-6 md:grid-cols-2">
         <div><div className="text-sm font-semibold mb-2">① 가공비 <span className="text-xs text-gray-400 font-normal">월 1회 · 신제품 등록 때</span></div><ProcImport onDone={loadLogs} /></div>

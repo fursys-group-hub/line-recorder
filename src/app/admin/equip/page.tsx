@@ -54,7 +54,6 @@ export default function EquipPage() {
   if (rows) { const seen = new Set<string>(); rows.forEach(r => { if (seen.has(r.wip_code)) multi.add(r.wip_code); seen.add(r.wip_code) }) }
   return (
     <div className="space-y-4 max-w-[1400px]">
-      <h1 className="text-lg font-semibold">설비(가공라인)별 ST</h1>
       {equips && !equips.length && <p className="text-sm text-amber-700">설비가 아직 없어요. [데이터 올리기]에서 가공비와 월 가공실적을 올려 주세요.</p>}
       <FilterBar right={rows ? `${shown.length}건` : '설비를 고르거나 코드·이름을 넣고 찾기'}>
         <Field label="생산처"><SearchSelect value={plant} onChange={v => { setPlant(v); setEquip('') }} options={plants.map(p => ({ value: p }))} width={150} /></Field>

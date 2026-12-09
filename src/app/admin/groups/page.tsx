@@ -12,7 +12,6 @@ export default function GroupsPage() {
   if (need) return <Setup onDone={() => setNeed(false)} />
   return (
     <div className="space-y-4 max-w-[1200px]">
-      <h1 className="text-lg font-semibold">묶음 관리</h1>
       <div className="flex gap-1 text-sm">
         {([['dan', '단품 묶음 (조립 ST)'], ['wip', '재공 묶음 (가공 ST)']] as const).map(([k, l]) =>
           <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg ${tab === k ? 'bg-indigo-500 text-white' : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>)}

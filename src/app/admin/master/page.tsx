@@ -38,7 +38,6 @@ export default function MasterPage() {
     && (!stat || (stat === 'in' ? !e.excluded : stat === 'out' ? e.excluded : !e.excluded && e.last_date && e.last_date < cut)))
   return (
     <div className="space-y-4 max-w-[1100px]">
-      <h1 className="text-lg font-semibold">설비 기준표</h1>
       <p className="text-sm text-gray-500">매달 가공비·월 가공실적을 올리면 새 조립라인과 새 설비가 자동으로 여기에 들어와요. 🆕 = 마지막 올리기에서 처음 나온 것.</p>
       <FilterBar right={`조립라인 ${lineList.length}개 · 설비 ${equipList.length}개`}>
         <Field label="라인 · 설비 이름"><TextBox value={q} onChange={setQ} placeholder="예: T80, 미싱" width={200} /></Field>

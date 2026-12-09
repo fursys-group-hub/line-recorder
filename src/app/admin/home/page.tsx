@@ -22,7 +22,6 @@ export default function Home() {
     </div>)
   return (
     <div className="space-y-4 max-w-[1200px]">
-      <h1 className="text-lg font-semibold">오늘 현황</h1>
       <div className="grid gap-4 md:grid-cols-3">
         <Card title="조립 ST" to="/admin/st"><div className="text-2xl font-semibold tabular-nums">{kind('라인 조립').fixed}<span className="text-sm text-gray-400 font-normal"> / {kind('라인 조립').total} 확정</span></div></Card>
         <Card title="가공 ST" to="/admin/equip"><div className="text-2xl font-semibold tabular-nums">{kind('공정').fixed}<span className="text-sm text-gray-400 font-normal"> / {kind('공정').total} 확정</span></div></Card>
