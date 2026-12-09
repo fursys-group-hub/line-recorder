@@ -106,9 +106,11 @@ export function manualPrompt(o: { videoUrl: string; product: string; context: st
 ${prompt(o)}
 
 [출력 형식 — 반드시 이 형식만, 다른 설명 없이]
-첫 줄에 머리글, 그 아래 요소작업 한 줄씩. 칸은 | 로 구분하고 시작초·완료초는 영상 시작부터의 초(정수).
+결과 전체를 코드 블록(\`\`\`) 하나 안에만 쓰세요 (화면에서 취소선·표로 바뀌지 않고 복사 버튼으로 그대로 복사되게).
+첫 줄에 머리글, 그 아래 요소작업 한 줄씩. 칸은 | 로 구분하고 시작초·완료초는 영상 시작부터의 초(정수). 회차·WP·순번 칸은 숫자만.
 회차|WP|WP이름|순번|요소작업|시작초|완료초|낭비요소|가치|준비|메모
-마지막에 "요약:" 으로 시작하는 줄에 summary를 쓰세요.`
+칸 안에는 | 와 ~ 를 쓰지 마세요 (범위는 "8-10초"처럼).
+코드 블록 마지막 줄에 "요약:" 으로 시작하는 summary를 쓰세요.`
 }
 
 const toSec = (v: string) => { const t = v.trim(); if (/^\d+:\d{1,2}(:\d{1,2})?$/.test(t)) return t.split(':').reduce((a, x) => a * 60 + Number(x), 0); return Number(t) }
@@ -129,10 +131,11 @@ export function parseManual(text: string): AiResult {
     if (/^요약\s*[:：]/.test(line)) { summary = line.replace(/^요약\s*[:：]\s*/, ''); continue }
     if (!line || line.startsWith('#') || /^[-|:\s]+$/.test(line)) continue
     const c = line.split('|').map(x => x.trim())
-    if (c.length < 10 || !/^\d+$/.test(c[0])) continue                 // 머리글·설명 줄 건너뜀
-    const w = c.length >= 11 ? c : [c[0], c[1], `WP${c[1]}`, ...c.slice(2)]
+    const num = (v: string) => Number((v.match(/\d+/) ?? [''])[0])          // 'WP2' · '1회차' 처럼 글자가 붙어도 숫자만
+    if (c.length < 10 || !num(c[0])) continue                          // 머리글·설명 줄 건너뜀
+    const w = c.length >= 11 ? c : [c[0], c[1], `WP${num(c[1])}`, ...c.slice(2)]
     const vc = (w[8] || '').toUpperCase()
-    rows.push({ cycle: Number(w[0]), wp_no: Number(w[1]) || 1, wp_name: w[2] || `WP${w[1]}`, seq: Number(w[3]) || rows.length + 1, element_name: w[4],
+    rows.push({ cycle: num(w[0]), wp_no: num(w[1]) || 1, wp_name: w[2] || `WP${w[1]}`, seq: Number(w[3]) || rows.length + 1, element_name: w[4],
       start_sec: toSec(w[5]), end_sec: toSec(w[6]), waste: w[7] || '', value_class: (vc === 'VA' || vc === 'BVA' || vc === 'NVA' ? vc : 'VA') as AiRow['value_class'],
       prep: w[9] || '', note: w.slice(10).join(' | ') })
   }

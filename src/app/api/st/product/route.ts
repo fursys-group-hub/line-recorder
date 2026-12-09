@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
     const wage = Number((await pool.query(`select value from st_setting where key = 'wage_rate'`)).rows[0]?.value) || 6.62
     const colors = (await pool.query(
       `select product_color, count(*)::int as procs from st_product_proc where product_code = $1 group by product_color order by product_color`, [code])).rows
-    if (!color || !colors.some((c: any) => c.product_color === color)) color = colors[0]?.product_color ?? ''
+    if (!color || !colors.some((c: any) => c.product_color === color)) color = colors.reduce((a: any, c: any) => (!a || c.procs > a.procs ? c : a), null)?.product_color ?? ''   // 공정 행이 가장 많은 색상 먼저
     const meta = (await pool.query(`select series, item_name from st_code_series where item_code = $1`, [code])).rows[0] ?? null
     const procs = (await pool.query(
       `select pp.proc_code, p.proc_name, p.kind, pp.qty::float8 as qty, pp.unit_price::float8 as unit_price,
@@ -39,10 +39,14 @@ export async function GET(req: NextRequest) {
     const procCodes = procs.filter(p => p.kind === '공정').map(p => p.proc_code)
     const procSt = await loadSt(procCodes)
     const records = await loadRecords([code, ...procCodes])
+    // 생산일지_가공의 세부 공정별 기준인원·표준시간 (월 가공실적 올릴 때 저장)
+    const steps = procCodes.length ? (await pool.query(
+      `select wip_code, equip, step_name, headcount, std_sec::float8 as std_sec, last_date
+       from st_wip_equip where wip_code = any($1) and std_sec is not null order by wip_code, step_name, equip`, [procCodes])).rows : []
     return NextResponse.json({
       ok: true, code, color, colors, wage, series: meta?.series ?? null,
       product_name: procs[0]?.product_name ?? meta?.item_name ?? null,
-      procs, assembly, procSt, records,
+      procs, assembly, procSt, records, steps,
     })
   } catch (e: any) {
     if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })

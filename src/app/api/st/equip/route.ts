@@ -74,18 +74,20 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const rows: unknown[][] = Array.isArray(body.rows) ? body.rows : []
   if (!rows.length || rows.length > 50000) return NextResponse.json({ ok: false, error: '행이 없거나 5만 행을 넘어요' }, { status: 400 })
-  const c: string[][] = [[], [], [], [], []]
+  const c: string[][] = [[], [], [], [], [], [], [], []]
   for (const r of rows) {
     const p = String(r?.[0] ?? '').trim().toUpperCase(), eq = String(r?.[2] ?? '').trim()
     if (!p || !eq) continue
     c[0].push(p); c[1].push(eq.slice(0, 100)); c[2].push(String(r?.[3] ?? '').trim().slice(0, 100)); c[3].push(String(r?.[4] ?? '').trim().slice(0, 200))
     const d = String(r?.[6] ?? '').replace(/\D/g, '').slice(0, 8); c[4].push(d.length === 8 ? d : '')
+    const n = (v: unknown) => { const x = String(v ?? '').replace(/[,\s]/g, ''); return /^\d+(\.\d+)?$/.test(x) ? x : '' }
+    c[5].push(String(r?.[7] ?? '').trim().slice(0, 100)); c[6].push(n(r?.[8])); c[7].push(n(r?.[9]))
   }
   const client = await pool.connect()
   try {
     await client.query('begin')
-    await client.query(`create temp table up (p text, equip text, plant text, part text, last text) on commit drop`)
-    await client.query(`insert into up select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[])`, c)
+    await client.query(`create temp table up (p text, equip text, plant text, part text, last text, step text, hc text, sec text) on commit drop`)
+    await client.query(`insert into up select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[])`, c)
     const before = (await client.query(`select count(*)::int as n from st_equip`)).rows[0].n
     // 설비: 새 설비 추가, 마지막 실적일 갱신
     const newEq = (await client.query(
@@ -107,10 +109,18 @@ export async function POST(req: NextRequest) {
            (select proc_code from st_proc where proc_code = u.p and kind = '공정')) as wip
        from up u`)
     const linked = await client.query(
-      `insert into st_wip_equip (wip_code, equip, part_name, last_date)
-       select wip, equip, max(part), nullif(max(last), '') from m where wip is not null group by wip, equip
+      `insert into st_wip_equip (wip_code, equip, part_name, last_date, step_name, headcount, std_sec)
+       select wip, equip, max(part), nullif(max(last), ''),
+              (array_agg(nullif(step, '') order by last desc) filter (where step <> ''))[1],
+              (array_agg(hc::numeric::int order by last desc) filter (where hc <> ''))[1],
+              (array_agg(sec::numeric order by last desc) filter (where sec <> ''))[1]
+       from m where wip is not null group by wip, equip
        on conflict (wip_code, equip) do update set part_name = excluded.part_name,
-         last_date = greatest(st_wip_equip.last_date, excluded.last_date), updated_at = now()`)
+         last_date = greatest(st_wip_equip.last_date, excluded.last_date),
+         step_name = case when excluded.last_date >= coalesce(st_wip_equip.last_date, '') and excluded.std_sec is not null then excluded.step_name else st_wip_equip.step_name end,
+         headcount = case when excluded.last_date >= coalesce(st_wip_equip.last_date, '') and excluded.std_sec is not null then excluded.headcount else st_wip_equip.headcount end,
+         std_sec   = case when excluded.last_date >= coalesce(st_wip_equip.last_date, '') and excluded.std_sec is not null then excluded.std_sec else st_wip_equip.std_sec end,
+         updated_at = now()`)
     const cnt = (await client.query(
       `select count(*)::int as rows, count(*) filter (where wip is null and not (equip ~ $1))::int as unlinked,
               count(*) filter (where wip is null and not (equip ~ $1) and not exists (select 1 from st_product_proc where product_code = m.p))::int as unknown

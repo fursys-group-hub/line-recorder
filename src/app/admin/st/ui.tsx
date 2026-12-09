@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { balance, crewCycle, isCustomCode, parseVideos } from '@/lib/st'
 
 // ───────────────────────── 공통 ─────────────────────────
@@ -165,32 +165,59 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
 
       <section>
         <h3 className="font-semibold text-sm mb-2">② 가공·서브 공정 <span className="text-xs text-gray-400 font-normal">— ERP 가공비 행. 공정 ST는 공정 코드별 1개라 같은 공정을 쓰는 모든 단품에 함께 쓰여요</span></h3>
+        <p className="text-xs text-gray-400 mb-1.5">인·초 = 인원 × 초(개당). 생산일지 = 생산일지_가공의 최근 기준인원·표준시간 · 가공단가 공수 = 가공단가 ÷ 임률 {d.wage}원/초 · 차이는 인·초 기준 · <span className="bg-amber-100 text-amber-800 rounded px-1">노란 줄</span> = 생산일지와 우리 ST의 인원이 다름</p>
         {!procRows.length ? <p className="text-sm text-gray-400">가공비 데이터의 공정 행이 없어요.</p> : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['공정 코드', '공정명', '소요', 'ERP 공수(초)', '우리 ST(초)', '차이', '상태', '기록', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+              <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['공정 코드', '공정명 · 세부 공정', '소요', '생산일지 인', '초', '인·초', '가공단가 공수(인·초)', '우리 인', '우리 초', '우리 인·초', '차이', '상태', '기록', ''].map((h, i) => <th key={i} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
               <tbody>
                 {procRows.map((p: any) => {
                   const st = procSt.find(s => s.st_code === p.proc_code)
                   const erpMan = p.unit_price != null ? p.unit_price / d.wage : null
-                  const one = st?.balances.find(b => b.headcount === 1 && b.status === '확정')
-                  const ours = st ? (one ? balInfo(st, one).std : W(st.elements) * (1 + (st.allowance_pct || 0) / 100)) : null
-                  const diff = ours != null && erpMan ? ours / erpMan - 1 : null
+                  const steps: any[] = (d.steps ?? []).filter((s: any) => s.wip_code === p.proc_code)
+                  const one1 = steps.length === 1 ? steps[0] : null
+                  const logMan = steps.length ? steps.reduce((a, s) => a + (s.headcount ?? 1) * s.std_sec, 0) : null
+                  // 우리 ST: 생산일지 인원과 같은 인원의 확정 편성 → 1인 확정 → 다른 확정 → 요소 합(1인)
+                  const conf = st?.balances.filter(b => b.status === '확정') ?? []
+                  const bal = conf.find(b => one1 && b.headcount === one1.headcount) ?? conf.find(b => b.headcount === 1) ?? conf[0]
+                  const bi = st && bal ? balInfo(st, bal) : null
+                  const ourN = st ? (bi ? bi.n : 1) : null
+                  const ourSec = st ? (bi ? bi.std : W(st.elements) * (1 + (st.allowance_pct || 0) / 100)) : null
+                  const ourMan = ourSec != null && ourN != null ? ourSec * ourN : null
+                  const base = logMan ?? erpMan
+                  const diff = ourMan != null && base ? ourMan / base - 1 : null
+                  const hcChanged = !!(one1 && ourN != null && one1.headcount != null && ourN !== one1.headcount)
                   const nrec = records.filter(r => r.item_code === p.proc_code && r.st_seconds).length
-                  return (
-                    <tr key={p.proc_code} className="border-t border-gray-100">
+                  return (<Fragment key={p.proc_code}>
+                    <tr className={`border-t border-gray-100 ${hcChanged ? 'bg-amber-50' : ''}`}>
                       <td className="px-2 py-1.5 font-mono text-xs">{p.proc_code}</td>
-                      <td className="px-2 py-1.5">{p.proc_name}</td>
+                      <td className="px-2 py-1.5">{p.proc_name}{one1 && <div className="text-xs text-gray-400">{one1.step_name ?? ''} · {one1.equip}</div>}</td>
                       <td className="px-2 py-1.5 text-right">{p.qty ?? ''}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">{erpMan != null ? f1(erpMan) : '—'}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">{ours != null ? f1(ours) : ''}</td>
-                      <td className={`px-2 py-1.5 text-right tabular-nums ${diff != null && Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : ''}`}>{diff != null ? pct(diff) : ''}</td>
+                      <td className={`px-2 py-1.5 text-right tabular-nums ${hcChanged ? 'text-amber-700 font-semibold' : ''}`}>{one1?.headcount ?? (steps.length ? '' : '—')}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{one1 ? f1(one1.std_sec) : ''}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums font-medium">{logMan != null ? f1(logMan) : '—'}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums text-gray-500">{erpMan != null ? f1(erpMan) : '—'}</td>
+                      <td className={`px-2 py-1.5 text-right tabular-nums ${hcChanged ? 'text-amber-700 font-semibold' : ''}`}>{ourN ?? ''}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{ourSec != null ? f1(ourSec) : ''}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums font-medium">{ourMan != null ? f1(ourMan) : ''}</td>
+                      <td className={`px-2 py-1.5 text-right tabular-nums ${diff != null && Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : ''}`}>{diff != null ? pct(diff) : ''}{hcChanged && <div className="text-[11px] text-amber-700 font-medium whitespace-nowrap">인원 {one1.headcount} → {ourN}인</div>}</td>
                       <td className="px-2 py-1.5">{st ? <Pill s={st.version?.status ?? '측정'} /> : <span className="text-xs text-red-600 font-medium">ST 없음</span>}</td>
                       <td className="px-2 py-1.5 text-xs text-gray-500">{nrec ? `${nrec}건` : ''}</td>
                       <td className="px-2 py-1.5 text-right">{st
                         ? <button onClick={() => onEdit(st.st_code)} className="text-xs border border-gray-300 rounded px-2 py-0.5">열기</button>
                         : <button onClick={() => newProcSt(p)} className="text-xs border border-gray-300 rounded px-2 py-0.5">ST 등록</button>}</td>
-                    </tr>)
+                    </tr>
+                    {steps.length > 1 && steps.map((s: any) => (
+                      <tr key={s.equip} className="text-xs text-gray-500">
+                        <td></td>
+                        <td className="px-2 py-1">└ {s.step_name ?? ''} · {s.equip}</td>
+                        <td></td>
+                        <td className="px-2 py-1 text-right tabular-nums">{s.headcount ?? ''}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{f1(s.std_sec)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{f1((s.headcount ?? 1) * s.std_sec)}</td>
+                        <td colSpan={8}></td>
+                      </tr>))}
+                  </Fragment>)
                 })}
               </tbody>
             </table>
@@ -646,18 +673,24 @@ ORDER BY "단품(재공)코드", "단품(재공)컬러", 자재코드`,
     title: '② 월 가공실적 — 재공이 거치는 설비(가공라인)',
     when: '월 1회 (전월 1일~말일) / 처음에는 최근 24개월',
     path: '데이터링크에서 아래 쿼리 실행(날짜만 바꿈) → 결과 CSV 다운로드 → "월 가공실적 CSV 올리기"',
-    query: `-- 생산일지_가공의 설비명 = 가공라인. 제품코드·색상·설비별로 묶어서 받음
-SELECT 제품코드, 색상, 설비명,
-       MAX(생산처) AS 생산처,
-       MAX(부품명) AS 부품명,
-       COUNT(*)    AS 건수,
-       MAX(생산일) AS 최근생산일
-FROM sidiz.DM_ERP_시디즈_생산일지_가공_PRS0020_M01
-WHERE 사업장코드 = 'PSE'
-  AND 생산일 BETWEEN '20261101' AND '20261130'
-  AND 설비명 IS NOT NULL
-GROUP BY 제품코드, 색상, 설비명
-ORDER BY 제품코드, 색상, 설비명`,
+    query: `-- 생산일지_가공의 설비명 = 가공라인. 제품코드·색상·설비별로 묶고, 가장 최근 실적의 공정명·기준인원·표준시간(개당 초)을 붙임
+SELECT g.*, s.공정명, s.기준인원, s.표준시간
+FROM (SELECT 제품코드, 색상, 설비명,
+             MAX(생산처) AS 생산처,
+             MAX(부품명) AS 부품명,
+             COUNT(*)    AS 건수,
+             MAX(생산일) AS 최근생산일
+      FROM sidiz.DM_ERP_시디즈_생산일지_가공_PRS0020_M01
+      WHERE 사업장코드 = 'PSE'
+        AND 생산일 BETWEEN '20261101' AND '20261130'
+        AND 설비명 IS NOT NULL
+      GROUP BY 제품코드, 색상, 설비명) g
+OUTER APPLY (SELECT TOP 1 x.공정명, x.기준인원, x.표준시간
+             FROM sidiz.DM_ERP_시디즈_생산일지_가공_PRS0020_M01 x
+             WHERE x.사업장코드 = 'PSE' AND x.제품코드 = g.제품코드 AND x.색상 = g.색상
+               AND x.설비명 = g.설비명 AND x.생산일 = g.최근생산일
+             ORDER BY x.작업완료시간 DESC) s
+ORDER BY g.제품코드, g.색상, g.설비명`,
     note: '제품코드는 대부분 단품코드라서, 부품명이 가공비의 재공 이름과 같은 것으로 재공코드를 찾아 설비에 연결해요. 가공비를 먼저 올려야 연결돼요. 쇼트·도장 설비는 ST 관리에서 빠져요(설비 기준표에서 바꿀 수 있음).',
   },
   {

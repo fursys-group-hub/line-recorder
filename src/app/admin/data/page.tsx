@@ -44,7 +44,7 @@ function EquipImport({ onDone }: { onDone: () => void }) {
     const rows = parseDelimited(decodeFile(await f.arrayBuffer()))
     const h = (rows[0] ?? []).map(x => x.replace(/^﻿/, '').trim())
     const ix = (n: string) => h.indexOf(n)
-    const c = [ix('제품코드'), ix('색상'), ix('설비명'), ix('생산처'), ix('부품명'), ix('건수'), ix('최근생산일')]
+    const c = [ix('제품코드'), ix('색상'), ix('설비명'), ix('생산처'), ix('부품명'), ix('건수'), ix('최근생산일'), ix('공정명'), ix('기준인원'), ix('표준시간')]
     if (c[0] < 0 || c[2] < 0 || c[4] < 0) {
       setBusy(false)
       setMsg(h.includes('단품(재공)코드') ? '가공비 파일로 보여요 — 왼쪽 ① 가공비에 올려 주세요' : '월 가공실적 쿼리 결과 파일이 아니에요 (제품코드·설비명·부품명 열 필요)')

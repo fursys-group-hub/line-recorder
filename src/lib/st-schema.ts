@@ -167,4 +167,9 @@ alter table st_proc add column if not exists first_seen timestamptz default now(
 
 -- 14) 시리즈별 ST 점검표: 최근 12개월 출고량 (출고량 CSV에서). 0보다 크면 '사용 코드'
 alter table st_code_series add column if not exists qty12 numeric;
+
+-- 15) 생산일지_가공의 세부 공정·기준인원·표준시간(개당 초) — 가장 최근 실적 값
+alter table st_wip_equip add column if not exists step_name text;
+alter table st_wip_equip add column if not exists headcount int;
+alter table st_wip_equip add column if not exists std_sec numeric;
 `
