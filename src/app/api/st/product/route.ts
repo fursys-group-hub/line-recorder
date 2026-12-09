@@ -44,8 +44,10 @@ export async function GET(req: NextRequest) {
     const records = await loadRecords([code, ...procCodes])
     // 생산일지_가공의 세부 공정별 기준인원·표준시간 (월 가공실적 올릴 때 저장)
     const steps = procCodes.length ? (await pool.query(
-      `select wip_code, equip, step_name, headcount, std_sec::float8 as std_sec, last_date
-       from st_wip_equip where wip_code = any($1) and std_sec is not null order by wip_code, step_name, equip`, [procCodes])).rows : []
+      `select w.wip_code, w.equip, w.step_name, w.headcount, w.std_sec::float8 as std_sec, w.last_date,
+              coalesce(e.excluded, false) as excluded   -- 쇼트·도장 등 ST 대상 아닌 설비
+       from st_wip_equip w left join st_equip e using (equip)
+       where w.wip_code = any($1) and w.std_sec is not null order by w.wip_code, w.step_name, w.equip`, [procCodes])).rows : []
     return NextResponse.json({
       ok: true, code, color, colors, wage, series: meta?.series ?? null,
       product_name: procs[0]?.product_name ?? meta?.item_name ?? null,

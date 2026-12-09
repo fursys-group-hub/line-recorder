@@ -98,10 +98,10 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
   const noAssembly = lineRows.length > 0 && lineRows.every((l: any) => l.no_st)
   const missing = procRows.filter((p: any) => !p.no_st && !procSt.some(s => s.st_code === p.proc_code)).length + (assembly.length || noAssembly ? 0 : 1)
 
-  async function newProcSt(p: any) {
+  async function newProcSt(p: any, target: string | null) {
     const recs = records.filter(r => r.item_code === p.proc_code && r.st_seconds)
     const def = recs.length ? (recs.reduce((s, r) => s + (r.st_seconds ?? 0), 0) / recs.length).toFixed(1) : ''
-    const v = prompt(`${p.proc_name}\n공정 ST(초, 1개 기준)를 넣어 주세요. 요소작업 세분화는 등록 후 '열기'에서 해요.${recs.length ? `\n라인레코더 기록 ${recs.length}건 평균: ${def}초` : ''}`, def)
+    const v = prompt(`${p.proc_name}${target ? `\nST 대상 공정: ${target} (도장·쇼트 등 설비 공정은 빼고 이 공정의 작업만)` : ''}\n공정 ST(초, 1개 기준)를 넣어 주세요. 요소작업 세분화는 등록 후 '열기'에서 해요.${recs.length ? `\n라인레코더 기록 ${recs.length}건 평균: ${def}초` : ''}`, def)
     if (v == null) return
     const r = await api('/api/st', 'POST', { st_code: p.proc_code, kind: '공정', name: p.proc_name, sec: Number(v), method: '직접 입력' })
     if (!r.ok) return alert(r.error)
@@ -194,7 +194,11 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                 {procRows.map((p: any) => {
                   const st = procSt.find(s => s.st_code === p.proc_code)
                   const erpMan = p.unit_price != null ? p.unit_price / d.wage : null
-                  const steps: any[] = (d.steps ?? []).filter((s: any) => s.wip_code === p.proc_code)
+                  const allSteps: any[] = (d.steps ?? []).filter((s: any) => s.wip_code === p.proc_code)
+                  // ST 대상 세부 공정 = 쇼트·도장 등 제외 설비를 뺀 것. ERP 기준값·인원 비교도 이것만으로
+                  const tgt = allSteps.filter(s => !s.excluded)
+                  const steps = tgt.length ? tgt : allSteps
+                  const target = tgt.length && tgt.length < allSteps.length ? tgt.map(s => s.equip.replace(/^설비\]/, '')).join(', ') : null
                   const one1 = steps.length === 1 ? steps[0] : null
                   const logMan = steps.length ? steps.reduce((a, s) => a + (s.headcount ?? 1) * s.std_sec, 0) : null
                   // 우리 ST: 생산일지 인원과 같은 인원의 확정 편성 → 1인 확정 → 다른 확정 → 요소 합(1인)
@@ -211,7 +215,7 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                   return (<Fragment key={p.proc_code}>
                     <tr className={`border-t border-gray-100 ${hcChanged ? 'bg-amber-50' : ''}`}>
                       <td className="px-2 py-1.5 font-mono text-xs">{p.proc_code}</td>
-                      <td className="px-2 py-1.5">{p.proc_name}{one1 && <div className="text-xs text-gray-400">{one1.step_name ?? ''} · {one1.equip}</div>}</td>
+                      <td className="px-2 py-1.5">{p.proc_name}{target ? <div className="text-xs text-indigo-600 font-medium">ST 대상: {target}</div> : one1 && <div className="text-xs text-gray-400">{one1.step_name ?? ''} · {one1.equip}</div>}</td>
                       <td className="px-2 py-1.5 text-right">{p.qty ?? ''}</td>
                       <td className={`px-2 py-1.5 text-right tabular-nums bg-slate-50 border-l-2 border-white ${hcChanged ? 'text-amber-700 font-semibold' : ''}`}>{one1?.headcount ?? (steps.length ? '' : '—')}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums bg-slate-50">{one1 ? f1(one1.std_sec) : ''}</td>
@@ -221,16 +225,16 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                       <td className="px-2 py-1.5 text-right tabular-nums bg-indigo-50/60">{ourSec != null ? f1(ourSec) : ''}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums font-medium bg-indigo-50/60">{ourMan != null ? f1(ourMan) : ''}</td>
                       <td className={`px-2 py-1.5 text-right tabular-nums ${diff != null && Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : ''}`}>{diff != null ? pct(diff) : ''}{hcChanged && <div className="text-[11px] text-amber-700 font-medium whitespace-nowrap">인원 {one1.headcount} → {ourN}인</div>}</td>
-                      <td className="px-2 py-1.5">{st ? <Pill s={st.version?.status ?? '측정'} /> : p.no_st ? <span className="text-xs text-gray-400 whitespace-nowrap">설비 공정 · ST 대상 아님</span> : <span className="text-xs text-red-600 font-medium">ST 없음</span>}</td>
+                      <td className="px-2 py-1.5">{st ? <Pill s={st.version?.status ?? '측정'} /> : p.no_st ? <span className="text-xs text-gray-400 whitespace-nowrap">설비 공정 · ST 대상 아님</span> : <span className="text-xs text-red-600 font-medium whitespace-nowrap">ST 없음{target ? ` · ${target}` : ''}</span>}</td>
                       <td className="px-2 py-1.5 text-xs text-gray-500">{nrec ? `${nrec}건` : ''}</td>
                       <td className="px-2 py-1.5 text-right">{st
                         ? <button onClick={() => onEdit(st.st_code)} className="text-xs border border-gray-300 rounded px-2 py-0.5">열기</button>
-                        : p.no_st ? null : <button onClick={() => newProcSt(p)} className="text-xs border border-gray-300 rounded px-2 py-0.5">ST 등록</button>}</td>
+                        : p.no_st ? null : <button onClick={() => newProcSt(p, target)} className="text-xs border border-gray-300 rounded px-2 py-0.5 whitespace-nowrap">{target ? `${target} ST 등록` : 'ST 등록'}</button>}</td>
                     </tr>
-                    {steps.length > 1 && steps.map((s: any) => (
-                      <tr key={s.equip} className="text-xs text-gray-500">
+                    {allSteps.length > 1 && allSteps.map((s: any) => (
+                      <tr key={s.equip} className={`text-xs ${target && s.excluded ? 'text-gray-300' : 'text-gray-500'}`}>
                         <td></td>
-                        <td className="px-2 py-1">└ {s.step_name ?? ''} · {s.equip}</td>
+                        <td className="px-2 py-1">└ {s.step_name ?? ''} · {s.equip}{target && (s.excluded ? <span className="ml-1">(설비 · ST 대상 아님)</span> : <span className="ml-1 text-indigo-600 font-medium">← ST 대상</span>)}</td>
                         <td></td>
                         <td className="px-2 py-1 text-right tabular-nums bg-slate-50 border-l-2 border-white">{s.headcount ?? ''}</td>
                         <td className="px-2 py-1 text-right tabular-nums bg-slate-50">{f1(s.std_sec)}</td>
