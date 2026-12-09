@@ -25,7 +25,7 @@ export async function PUT(req: NextRequest, { params }: { params: { code: string
       `insert into st_version (st_code, version_no, status, method, source, reason, created_by)
        values ($1, $2, $3, $5, $6, $4, '관리자') returning version_id`,
       [code, Number(cur.rows[0].n) + 1, ['추정', '측정', '확정', '검증'].includes(b.status) ? b.status : '측정', String(b.reason ?? '요소작업 수정').slice(0, 200),
-       String(b.method ?? '화면에서 수정').slice(0, 60), b.source ? String(b.source).slice(0, 300) : null])
+       String(b.method ?? '화면에서 수정').slice(0, 60), b.source ? String(b.source).slice(0, 2000) : null])
     const vid = v.rows[0].version_id
     let seq = 0
     for (const e of els) {

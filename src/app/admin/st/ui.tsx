@@ -289,7 +289,7 @@ export function Editor({ code, onClose }: { code: string; onClose: () => void })
                   : <div className="space-y-4"><Records records={d.records} />
                     <table className="w-full text-sm bg-white rounded-lg"><tbody>{d.versions.map((v: any) => (
                       <tr key={v.version_no} className="border-t border-gray-100"><td className="px-2 py-1.5">v{v.version_no}</td><td className="px-2 py-1.5"><Pill s={v.status} /></td>
-                        <td className="px-2 py-1.5 text-xs">{dt(v.created_at)}</td><td className="px-2 py-1.5 text-xs">{v.reason}</td><td className="px-2 py-1.5 text-xs text-gray-500">{v.method} {v.source}</td></tr>))}</tbody></table></div>
+                        <td className="px-2 py-1.5 text-xs">{dt(v.created_at)}</td><td className="px-2 py-1.5 text-xs">{v.reason}</td><td className="px-2 py-1.5 text-xs text-gray-500"><Evidence method={v.method} source={v.source} /></td></tr>))}</tbody></table></div>
           )}
         </div>
       </div>
@@ -302,8 +302,11 @@ function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
   const els = st.elements
   const k = 1 + (st.allowance_pct || 0) / 100
   const auto = (m: number) => { const g = balance(els.map(e => e.sec), m); const a = Array(els.length).fill(1); g.forEach(([s, t], i) => { for (let j = s; j < t; j++) a[j] = i + 1 }); return a }
-  const pickInit = (m: number) => { const s = st.balances.find(b => b.headcount === m); return s && s.assign.length === els.length ? s.assign : auto(m) }
-  const [n, setN] = useState(() => st.balances.find(b => b.status === '확정')?.headcount ?? crewCycle(els.map(e => ({ sec: e.sec, wp: e.wp_no })), st.crew).n)
+  // 요소작업 탭의 작업자(WP) 번호: 같은 번호 = 같은 사람. 번호 종류 수가 기본 인원
+  const wps = Array.from(new Set(els.map(e => e.wp_no ?? 1))).sort((a, b) => a - b)
+  const byWp = () => els.map(e => wps.indexOf(e.wp_no ?? 1) + 1)
+  const pickInit = (m: number) => { const s = st.balances.find(b => b.headcount === m); return s && s.assign.length === els.length ? s.assign : m === wps.length ? byWp() : auto(m) }
+  const [n, setN] = useState(() => st.balances.find(b => b.status === '확정')?.headcount ?? (st.crew?.length ? crewCycle(els.map(e => ({ sec: e.sec, wp: e.wp_no })), st.crew).n : wps.length))
   const [assign, setAssign] = useState<number[]>(() => pickInit(n))
   const [note, setNote] = useState(() => st.balances.find(b => b.headcount === n)?.note ?? '')
   const [msg, setMsg] = useState('')
@@ -337,9 +340,11 @@ function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
               {m}인{b ? (b.status === '확정' ? ' ✔' : ' ·') : ''}</button>
           })}
           <span className="text-xs text-gray-400 ml-1">✔ 확정 · 초안</span>
-          <button onClick={() => setAssign(auto(nn))} className="ml-auto text-sm border border-gray-300 rounded-lg px-3 py-1.5">자동 편성</button>
+          {nn === wps.length && wps.length > 1 && <button onClick={() => setAssign(byWp())} className="ml-auto text-sm border border-gray-300 rounded-lg px-3 py-1.5">작업자(WP) 번호대로</button>}
+          <button onClick={() => setAssign(auto(nn))} className={`${nn === wps.length && wps.length > 1 ? '' : 'ml-auto '}text-sm border border-gray-300 rounded-lg px-3 py-1.5`}>자동 편성 (시간 균등)</button>
         </div>
         {els.length === 1 && <p className="text-xs text-amber-700 mt-2">요소작업이 1개뿐이라 1인만 가능해요. 다인원 편성은 '요소작업' 탭에서 작업을 세분화한 뒤 해요.</p>}
+        <p className="text-xs text-gray-400 mt-2">처음 보이는 인원·편성은 '요소작업' 탭의 작업자(WP) 번호 기준이에요 (지금 {wps.length}명). 요소작업을 추가해도 작업자(WP) 번호가 같으면 인원은 늘지 않아요.</p>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mt-3 text-sm">
           {[['정미 C/T', `${f1(ct)}초`], [`표준 C/T (여유율 ${st.allowance_pct || 0}%)`, `${f1(ct * k)}초`], ['시간당 (표준)', ct ? `${f1(3600 / (ct * k))}개` : '—'], ['개당 공수 (표준)', `${f1(ct * nn * k)}초`], ['L/B 효율', ct ? `${(w / (ct * nn) * 100).toFixed(1)}%` : '—']].map(([l, v]) =>
             <div key={l} className="bg-gray-50 rounded-lg px-3 py-2"><div className="text-xs text-gray-500">{l}</div><div className="font-semibold tabular-nums">{v}</div></div>)}
@@ -372,12 +377,25 @@ function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
   )
 }
 
+/** 버전 근거: 측정 방법 + 링크(영상·서류)는 눌러서 열고, 나머지 글은 그대로 */
+function Evidence({ method, source }: { method: string | null; source: string | null }) {
+  return (
+    <div className="space-y-0.5">
+      {method && <div>{method}</div>}
+      {(source ?? '').split(/\r?\n/).filter(s => s.trim()).map((line, i) => (
+        <div key={i} className="break-all">{line.split(/(https?:\/\/\S+)/).map((part, j) => /^https?:\/\//.test(part)
+          ? <a key={j} href={part} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{/youtu\.?be/.test(part) ? '▶ 영상' : '🔗 링크'}</a>
+          : <span key={j}>{part}</span>)}</div>))}
+    </div>)
+}
+
 /** 요소작업 세분화·수정: 줄 추가·나누기·삭제·순서 바꾸기, 측정 회차 빼기 → 저장하면 새 버전 */
 function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDirty: (d: boolean) => void }) {
   const init = () => st.elements.map(e => ({ ...e, meas: [...(e.meas ?? [e.sec])], meas_excluded: [...(e.meas_excluded ?? [])] }))
   const [rows, setRows] = useState<El[]>(init)
   const [reason, setReason] = useState(''); const [status, setStatus] = useState(st.version?.status ?? '측정'); const [msg, setMsg] = useState('')
-  const isDirty = JSON.stringify(rows) !== JSON.stringify(init()) || reason.trim() !== ''
+  const [method, setMethod] = useState('스톱워치 직접 측정'); const [source, setSource] = useState('')
+  const isDirty = JSON.stringify(rows) !== JSON.stringify(init()) || reason.trim() !== '' || source.trim() !== ''
   useEffect(() => { onDirty(isDirty) }, [isDirty])
   useEffect(() => () => onDirty(false), [])
   const upd = (i: number, p: Partial<El>) => setRows(r => r.map((x, j) => j === i ? { ...x, ...p } : x))
@@ -395,15 +413,15 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
   async function save() {
     if (!reason.trim()) { setMsg('바꾼 이유를 적어 주세요 (예: 등판 볼트 체결 세분화, 지그 도입)'); return }
     setMsg('저장 중…')
-    const r = await api(`/api/st/${encodeURIComponent(st.st_code)}/elements`, 'PUT', { reason, status, elements: rows })
+    const r = await api(`/api/st/${encodeURIComponent(st.st_code)}/elements`, 'PUT', { reason, status, method, source: source.trim() || null, elements: rows })
     setMsg(r.ok ? `v${r.version_no} 저장됨` : r.error); if (r.ok) onSaved()
   }
   return (
     <div className="space-y-3">
-      <p className="text-xs text-gray-500">세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 인원별 편성안은 초안으로 돌아가 다시 확정해요.</p>
+      <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 인원별 편성안은 초안으로 돌아가 다시 확정해요.</p>
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['#', 'WP', '구간명', '요소작업', '측정값 (누르면 제외)', '정미(초)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium">{h}</th>)}</tr></thead>
+          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '측정값 (누르면 제외)', '정미(초)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
           <tbody>
             {rows.map((e, i) => (
               <tr key={i} className="border-t border-gray-100">
@@ -428,6 +446,13 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
         </div>
       </div>
       <div className="bg-white rounded-xl p-4 shadow-sm flex gap-2 items-center flex-wrap">
+        <div className="w-full flex gap-2 flex-wrap items-start">
+          <select value={method} onChange={e => setMethod(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-2 text-sm" title="측정 방법">
+            {['스톱워치 직접 측정', '영상 분석', '라인레코더 기록', 'MOST·표준자료', '추정', '기타'].map(s => <option key={s}>{s}</option>)}</select>
+          <textarea value={source} onChange={e => setSource(e.target.value)} rows={2}
+            placeholder={'측정 근거 — 유튜브 영상·근거 서류 링크, 측정일·측정자·회차 등 (줄마다 하나)\n예: https://youtu.be/… 26.12.09 2라인 5회 측정'}
+            className="flex-1 min-w-[280px] border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        </div>
         <input value={reason} onChange={e => setReason(e.target.value)} placeholder="바꾼 이유 (필수)" className="flex-1 min-w-[240px] border border-gray-200 rounded-lg px-3 py-2 text-sm" />
         <select value={status} onChange={e => setStatus(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-2 text-sm">{['추정', '측정', '확정', '검증'].map(s => <option key={s}>{s}</option>)}</select>
         <button onClick={save} className="bg-indigo-500 text-white rounded-lg px-4 py-2 text-sm">새 버전으로 저장</button>
