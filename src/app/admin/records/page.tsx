@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { FilterBar, Field, SearchSelect, TextBox, optsOf, lineGroup } from '../filters'
 
 const MODE_LABEL: Record<string,string> = { quick:'불량기록', lot:'로트마감' }
 const MODE_CLS:  Record<string,string> = { quick:'bg-amber-100 text-amber-800', lot:'bg-blue-100 text-blue-800' }
@@ -130,18 +131,21 @@ export default function RecordsPage() {
   const [loading,  setLoading]  = useState(true)
   const [dateFrom, setDateFrom] = useState(()=>{ const d=new Date(); d.setDate(d.getDate()-6); return d.toISOString().slice(0,10) })
   const [dateTo,   setDateTo]   = useState(()=>new Date().toISOString().slice(0,10))
-  const [filterLine, setFilterLine] = useState('ALL')
-  const [filterItem, setFilterItem] = useState('ALL')
+  const [filterLine, setFilterLine] = useState('')
+  const [filterItem, setFilterItem] = useState('')
+  const [mode, setMode] = useState('')
+  const [q, setQ] = useState('')
   const [filterPhoto,setFilterPhoto]= useState(false)
   const [editRec,  setEditRec]  = useState<any>(null)
 
-  useEffect(()=>{ load() },[dateFrom,dateTo,filterLine,filterItem,filterPhoto])
+  useEffect(()=>{ load() },[dateFrom,dateTo,filterLine,filterItem,filterPhoto,mode])
 
   async function load(){
     setLoading(true)
     const params = new URLSearchParams({ filter:'custom', dateFrom, dateTo })
-    if(filterLine!=='ALL') params.set('line', filterLine)
-    if(filterItem!=='ALL') params.set('item', filterItem)
+    if(filterLine) params.set('line', filterLine)
+    if(filterItem) params.set('item', filterItem)
+    if(mode) params.set('mode', mode)
     if(filterPhoto) params.set('hasPhoto', 'true')
     const res = await fetch(`/api/records?${params}`)
     const data = res.ok ? await res.json() : []
@@ -185,60 +189,40 @@ export default function RecordsPage() {
     URL.revokeObjectURL(url)
   }
 
-  const allLines=Array.from(new Set(records.map(r=>r.production_line).filter(Boolean))).sort()
-  const allItems=Array.from(new Set(records.map(r=>r.item_code).filter(Boolean))).sort()
+  const allLines=Array.from(new Set([...records.map(r=>r.production_line), filterLine].filter(Boolean))).sort()
+  const allItems=Array.from(new Set([...records.map(r=>r.item_code), filterItem].filter(Boolean))).sort()
+  const Q=q.trim().toLowerCase()
+  const shown=records.filter(r=>!Q || `${r.item_name??''} ${r.defect_types??''} ${r.defect_materials??''} ${r.memo??''}`.toLowerCase().includes(Q))
 
   return (
     <div className="space-y-4">
       {/* 필터 */}
-      <div className="bg-white rounded-xl p-4 shadow-sm flex flex-wrap gap-4 items-end">
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">시작일</label>
-          <input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-green-700"/>
-        </div>
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">종료일</label>
-          <input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-green-700"/>
-        </div>
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">라인</label>
-          <select value={filterLine} onChange={e=>setFilterLine(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm bg-white min-w-[160px] focus:outline-none">
-            <option value="ALL">전체 라인</option>
-            {allLines.map(l=><option key={l}>{l}</option>)}
-          </select>
-        </div>
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">품목코드</label>
-          <select value={filterItem} onChange={e=>setFilterItem(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm bg-white min-w-[200px] focus:outline-none">
-            <option value="ALL">전체 품목</option>
-            {allItems.map(p=><option key={p}>{p}</option>)}
-          </select>
-        </div>
-        <label className="flex items-center gap-2 cursor-pointer ml-auto">
-          <input type="checkbox" checked={filterPhoto} onChange={e=>setFilterPhoto(e.target.checked)} className="w-4 h-4 rounded accent-green-700"/>
+      <FilterBar right={
+        <button onClick={exportCsv} disabled={records.length===0}
+          className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-500 text-white text-sm font-medium hover:bg-indigo-600 disabled:opacity-40 disabled:cursor-not-allowed">⬇ 엑셀 다운로드</button>}>
+        <Field label="시작일"><input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-indigo-500"/></Field>
+        <Field label="종료일"><input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-indigo-500"/></Field>
+        <Field label="구분"><SearchSelect value={mode} onChange={setMode} width={130} options={[{value:'quick',label:'불량기록'},{value:'lot',label:'로트마감'}]}/></Field>
+        <Field label="라인"><SearchSelect value={filterLine} onChange={setFilterLine} options={optsOf(allLines, lineGroup)}/></Field>
+        <Field label="품목코드"><SearchSelect value={filterItem} onChange={setFilterItem} options={optsOf(allItems)}/></Field>
+        <Field label="부품명 · 불량 · 메모"><TextBox value={q} onChange={setQ} placeholder="예: 재봉, 오염" width={180}/></Field>
+        <label className="flex items-center gap-2 cursor-pointer pb-1.5">
+          <input type="checkbox" checked={filterPhoto} onChange={e=>setFilterPhoto(e.target.checked)} className="w-4 h-4 rounded accent-indigo-500"/>
           <span className="text-sm text-gray-600">사진 있는 기록만</span>
         </label>
-        <button onClick={exportCsv} disabled={records.length===0}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-green-700 text-white text-sm font-medium hover:bg-green-800 disabled:opacity-40 disabled:cursor-not-allowed">
-          ⬇ 엑셀 다운로드
-        </button>
-      </div>
+      </FilterBar>
 
       {/* 기록 테이블 */}
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">
         <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-3">
           <h2 className="text-sm font-semibold text-gray-800">기록 목록</h2>
-          <span className="text-xs text-gray-400">{loading?'불러오는 중…':`총 ${records.length}건`}</span>
+          <span className="text-xs text-gray-400">{loading?'불러오는 중…':`총 ${shown.length}건`}</span>
         </div>
 
         {loading && <div className="py-20 text-center text-gray-400 text-sm">불러오는 중…</div>}
-        {!loading && records.length===0 && <div className="py-20 text-center text-gray-400 text-sm">해당 조건의 기록이 없습니다</div>}
+        {!loading && shown.length===0 && <div className="py-20 text-center text-gray-400 text-sm">해당 조건의 기록이 없습니다</div>}
 
-        {!loading && records.length>0 && (
+        {!loading && shown.length>0 && (
           <div className="overflow-x-auto">
             <table className="w-full text-sm" style={{minWidth:'1200px'}}>
               <thead className="bg-gray-50 border-b border-gray-100 text-xs text-gray-500 font-medium sticky top-0">
@@ -262,7 +246,7 @@ export default function RecordsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {records.map(r=>{
+                {shown.map(r=>{
                   const yld = r.yield_pct!=null ? parseFloat(r.yield_pct) : null
                   const photos = r.photo_urls ? r.photo_urls.split(',').map((u:string)=>u.trim()).filter(Boolean) : []
                   let videos:{url:string;desc:string}[]=[]

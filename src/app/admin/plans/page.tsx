@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { FilterBar, Field, SearchSelect, TextBox, optsOf, lineGroup } from '../filters'
 
 export default function AdminPlans() {
   const [plans, setPlans] = useState<any[]>([])
@@ -9,6 +10,7 @@ export default function AdminPlans() {
   const [onlyOver100, setOnlyOver100] = useState(false)
   const [sortBy, setSortBy] = useState<'date'|'pct'>('date')
   const [q, setQ] = useState('')
+  const [line, setLine] = useState('')
 
   useEffect(() => { load() }, [])
 
@@ -38,7 +40,7 @@ export default function AdminPlans() {
   const kw = q.trim().toLowerCase()
   let filtered = plans.filter(p =>
     (filterStatus === 'all' ? true : p.status === filterStatus) &&
-    (!onlyOver100 || pctOf(p) >= 100) &&
+    (!onlyOver100 || pctOf(p) >= 100) && (!line || p.production_line === line) &&
     (kw === '' || `${p.item_name ?? ''} ${p.item_code ?? ''} ${p.color_code ?? ''}`.toLowerCase().includes(kw))
   )
 
@@ -61,46 +63,17 @@ export default function AdminPlans() {
         </div>
       </div>
 
-      <div className="bg-white rounded-xl p-4 shadow-sm flex flex-wrap items-center gap-4">
-        <div className="flex gap-2">
-          {(['active','all','completed'] as const).map(s => (
-            <button key={s} onClick={() => setFilterStatus(s)}
-              className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors ${filterStatus===s?'bg-indigo-500 text-white':'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
-              {s==='all'?'전체':s==='active'?'진행중':'완료'}
-            </button>
-          ))}
-        </div>
-
-        <div className="h-6 w-px bg-gray-200" />
-
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input type="checkbox" checked={onlyOver100} onChange={e=>setOnlyOver100(e.target.checked)}
-            className="w-4 h-4 rounded accent-green-700" />
-          <span className="text-sm text-gray-700 font-medium">누적 100% 이상만</span>
+      <FilterBar right={`${filtered.length}건`}>
+        <Field label="상태"><SearchSelect value={filterStatus === 'all' ? '' : filterStatus} onChange={v => setFilterStatus((v || 'all') as any)} width={130}
+          options={[{ value: 'active', label: '진행중' }, { value: 'completed', label: '완료' }]} /></Field>
+        <Field label="라인"><SearchSelect value={line} onChange={setLine} options={optsOf(plans.map(p => p.production_line), lineGroup)} /></Field>
+        <Field label="품목코드 · 부품명"><TextBox value={q} onChange={setQ} placeholder="예: CH6600, 좌판" width={220} /></Field>
+        <Field label="정렬"><SearchSelect value={sortBy === 'date' ? '' : sortBy} onChange={v => setSortBy((v || 'date') as any)} all="계획일순" width={130} options={[{ value: 'pct', label: '달성률순' }]} /></Field>
+        <label className="flex items-center gap-2 cursor-pointer pb-1.5">
+          <input type="checkbox" checked={onlyOver100} onChange={e=>setOnlyOver100(e.target.checked)} className="w-4 h-4 rounded accent-indigo-500" />
+          <span className="text-sm text-gray-700">누적 100% 이상만</span>
         </label>
-
-        <div className="h-6 w-px bg-gray-200" />
-
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-gray-400">정렬</span>
-          {(['date','pct'] as const).map(s => (
-            <button key={s} onClick={() => setSortBy(s)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${sortBy===s?'bg-green-700 text-white':'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
-              {s==='date'?'계획일순':'달성률순'}
-            </button>
-          ))}
-        </div>
-
-        <div className="h-6 w-px bg-gray-200" />
-
-        <div className="flex-1 min-w-[200px]">
-          <input value={q} onChange={e=>setQ(e.target.value)}
-            placeholder="부품명 · 품목코드 검색…"
-            className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-green-700" />
-        </div>
-
-        <span className="text-sm text-gray-400">{filtered.length}건</span>
-      </div>
+      </FilterBar>
 
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">
         {loading ? (

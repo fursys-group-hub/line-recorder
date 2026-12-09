@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { FilterBar, Field, SearchSelect, TextBox, optsOf, lineGroup } from '../filters'
 
 type VideoItem = {
   recordId: string
@@ -35,7 +36,8 @@ const fmt = (s:string) => { if(!s) return ''; const t=new Date(s); return `${t.g
 export default function VideosPage() {
   const [videos, setVideos] = useState<VideoItem[]>([])
   const [loading, setLoading] = useState(true)
-  const [filterLine, setFilterLine] = useState('ALL')
+  const [filterLine, setFilterLine] = useState('')
+  const [ser, setSer] = useState('')
   const [q, setQ] = useState('')
   const [folder, setFolder] = useState<string|null>(null)
 
@@ -85,7 +87,7 @@ export default function VideosPage() {
 
   const allLines = Array.from(new Set(videos.map(v=>v.production_line).filter(Boolean))).sort()
   const filtered = videos.filter(v =>
-    (filterLine==='ALL' || v.production_line===filterLine) &&
+    (!filterLine || v.production_line===filterLine) && (!ser || v.series===ser) &&
     (q==='' || `${v.item_code} ${v.color_code} ${v.item_name} ${v.desc} ${v.series}`.toLowerCase().includes(q.toLowerCase()))
   )
   // 폴더: 시리즈 이름 대소문자 무시로 묶음, 최근 영상 순
@@ -107,22 +109,11 @@ export default function VideosPage() {
         <span className="text-sm text-gray-400">{loading?'불러오는 중…':`시리즈 ${folders.length}개 · 영상 ${videos.length}개`}</span>
       </div>
 
-      <div className="bg-white rounded-xl p-4 shadow-sm flex flex-wrap gap-4 items-end">
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">라인</label>
-          <select value={filterLine} onChange={e=>setFilterLine(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm bg-white min-w-[160px] focus:outline-none">
-            <option value="ALL">전체 라인</option>
-            {allLines.map(l=><option key={l}>{l}</option>)}
-          </select>
-        </div>
-        <div className="flex-1 min-w-[240px]">
-          <label className="block text-xs text-gray-500 mb-1">검색 (시리즈 · 품목코드 · 부품명 · 설명)</label>
-          <input value={q} onChange={e=>setQ(e.target.value)} placeholder="검색어 입력…"
-            className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-green-700" />
-        </div>
-        <span className="text-sm text-gray-400">{open ? `${open.videos.length}개 표시` : `${filtered.length}개 영상`}</span>
-      </div>
+      <FilterBar right={open ? `${open.videos.length}개 표시` : `${filtered.length}개 영상`}>
+        <Field label="라인"><SearchSelect value={filterLine} onChange={setFilterLine} options={optsOf(allLines, lineGroup)} /></Field>
+        <Field label="시리즈"><SearchSelect value={ser} onChange={v=>{ setSer(v); setFolder(null) }} options={optsOf(videos.map(v=>v.series))} /></Field>
+        <Field label="품목코드 · 부품명 · 설명"><TextBox value={q} onChange={setQ} placeholder="검색어" width={260} /></Field>
+      </FilterBar>
 
       {loading ? (
         <div className="py-20 text-center text-gray-400 text-sm">불러오는 중…</div>

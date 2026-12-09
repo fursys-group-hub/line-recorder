@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { api, Setup, ProductView, Editor } from '../st/ui'
+import { FilterBar, Field, SearchSelect, TextBox } from '../filters'
 
 type Row = { code: string; name: string | null; qty: number | null; used: boolean; status: 'done' | 'st' | 'none'; via: string | null; st: { st_code: string; name: string | null; fixed: boolean }[] }
 type Ser = { series: string; total: number; used: number; done: number; st: number; qty: number; qtyDone: number; rows: Row[] }
@@ -15,6 +16,7 @@ export default function CheckPage() {
   const [showAll, setShowAll] = useState(false)       // 펼친 시리즈에서 완료·미사용 코드도 보기
   const [todo, setTodo] = useState(true)              // 다 끝난 시리즈 숨기기
   const [q, setQ] = useState('')
+  const [ser, setSer] = useState('')
   const [product, setProduct] = useState<string | null>(null)
   const [edit, setEdit] = useState<string | null>(null)
   const load = () => api('/api/st/checklist').then(r => r.needsMigration ? setNeed(true) : r.ok && setD(r))
@@ -26,7 +28,8 @@ export default function CheckPage() {
   const used = d.series.reduce((s, x) => s + x.used, 0), done = d.series.reduce((s, x) => s + x.done, 0)
   const qty = d.series.reduce((s, x) => s + x.qty, 0), qtyDone = d.series.reduce((s, x) => s + x.qtyDone, 0)
   const doneSeries = d.series.filter(s => s.used && s.done === s.used).length
-  const list = d.series.filter(s => (!todo || s.done < s.used) && (!q.trim() || s.series.toUpperCase().includes(q.trim().toUpperCase()) || s.rows.some(r => r.code.includes(q.trim().toUpperCase()))))
+  const Q = q.trim().toUpperCase()
+  const list = d.series.filter(s => (!todo || s.done < s.used) && (!ser || s.series === ser) && (!Q || s.rows.some(r => r.code.includes(Q) || (r.name ?? '').toUpperCase().includes(Q))))
 
   return (
     <div className="space-y-4 max-w-[1100px]">
@@ -40,11 +43,12 @@ export default function CheckPage() {
         {d.hasQty ? '사용 코드 = 최근 12개월 출고가 있는 단품코드 (주문품 제외).' : '출고량 CSV를 다시 올리면 최근 12개월 출고가 있는 코드만 "사용 코드"로 셀 수 있어요. 지금은 모든 코드를 셉니다.'}
         {' '}확정 = 연결된 조립 ST에 인원별 편성이 확정돼 있음. <b>시리즈를 더블클릭</b>하면 안 된 단품코드가, <b>단품코드를 더블클릭</b>하면 ST 입력 화면이 열려요.
       </p>
-      <div className="flex gap-3 items-center flex-wrap">
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="시리즈·단품코드로 거르기" className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm w-64" />
-        <label className="text-sm flex items-center gap-1"><input type="checkbox" checked={todo} onChange={e => setTodo(e.target.checked)} />남은 것만</label>
-        <label className="text-sm flex items-center gap-1"><input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)} />펼칠 때 완료·미사용 코드도</label>
-      </div>
+      <FilterBar right={`시리즈 ${list.length}개`}>
+        <Field label="시리즈"><SearchSelect value={ser} onChange={setSer} options={d.series.map(s => ({ value: s.series }))} /></Field>
+        <Field label="단품코드 · 품목명"><TextBox value={q} onChange={setQ} placeholder="예: CH6600" width={200} /></Field>
+        <label className="text-sm flex items-center gap-1 pb-1.5"><input type="checkbox" checked={todo} onChange={e => setTodo(e.target.checked)} />남은 것만</label>
+        <label className="text-sm flex items-center gap-1 pb-1.5"><input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)} />펼칠 때 완료·미사용 코드도</label>
+      </FilterBar>
 
       <div className="bg-white rounded-xl shadow-sm divide-y divide-gray-100">
         {list.map(s => {

@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { api, f1, Setup, Editor } from '../st/ui'
+import { FilterBar, Field, SearchSelect, TextBox, optsOf } from '../filters'
 
 // 표준시간 > 묶음 관리: 단품 묶음(조립 ST에 묶인 단품코드) · 재공 묶음(이름이 같은 재공을 공정 ST 하나로)
 export default function GroupsPage() {
@@ -25,13 +26,17 @@ export default function GroupsPage() {
 function DanTab({ onEdit, onNeed }: { onEdit: (c: string) => void; onNeed: () => void }) {
   const [items, setItems] = useState<any[] | null>(null)
   const [q, setQ] = useState('')
+  const [line, setLine] = useState('')
   useEffect(() => { api('/api/st').then(r => r.needsMigration ? onNeed() : setItems((r.items ?? []).filter((i: any) => i.kind !== '공정'))) }, [])
   const Q = q.trim().toUpperCase()
-  const list = (items ?? []).filter(i => !Q || i.product_codes.some((c: string) => c.includes(Q)) || (i.name ?? '').toUpperCase().includes(Q))
+  const list = (items ?? []).filter(i => (!line || i.line === line) && (!Q || i.product_codes.some((c: string) => c.includes(Q)) || (i.name ?? '').toUpperCase().includes(Q) || i.st_code.toUpperCase().includes(Q)))
   return (
     <div className="space-y-3">
       <p className="text-sm text-gray-500">같은 조립 작업을 하는 단품코드를 조립 ST 하나로 묶어요. 줄을 누르면 편집 창의 [단품 묶음·설정] 탭에서 추천 단품을 보고 고칠 수 있어요.</p>
-      <input value={q} onChange={e => setQ(e.target.value)} placeholder="단품코드로 찾기 (예: CH5201) — 어느 조립 ST에 묶였는지" className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-96 max-w-full" />
+      <FilterBar right={items ? `${list.length}개` : ''}>
+        <Field label="라인"><SearchSelect value={line} onChange={setLine} options={optsOf((items ?? []).map(i => i.line))} width={200} /></Field>
+        <Field label="단품코드 · 조립 ST 이름"><TextBox value={q} onChange={setQ} placeholder="예: CH5201 — 어느 조립 ST에 묶였는지" width={300} /></Field>
+      </FilterBar>
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
         {!items ? <p className="p-4 text-sm text-gray-400">불러오는 중…</p> : !list.length ? <p className="p-4 text-sm text-gray-400">{Q ? `'${q}'가 묶인 조립 ST가 없어요` : '조립 ST가 없어요'}</p> : (
           <table className="w-full text-sm">
@@ -66,10 +71,10 @@ function WipTab({ onEdit, onNeed }: { onEdit: (c: string) => void; onNeed: () =>
   return (
     <div className="space-y-3">
       <p className="text-sm text-gray-500">층·색상·내수/수출만 다르고 같은 작업을 하는 재공(예: [1층]/[2층]/[3층] TILT 4000G)을 대표 재공 하나의 가공 ST로 묶어요. 이름 앞의 [..]·(..)·n층) 과 끝의 ', 색상', 공백·_·- 는 무시하고 같은 이름끼리 모아 보여 줘요.</p>
-      <form onSubmit={search} className="flex gap-2">
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="재공 이름 (예: TILT 4000G)" className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-80" />
-        <button className="bg-indigo-500 text-white rounded-lg px-4 text-sm">명칭 찾기</button>
-      </form>
+      <FilterBar>
+        <Field label="재공 이름"><TextBox value={q} onChange={setQ} onEnter={() => search()} placeholder="예: TILT 4000G" width={300} /></Field>
+        <button onClick={() => search()} className="bg-indigo-500 text-white rounded-lg px-4 py-1.5 text-sm">명칭 찾기</button>
+      </FilterBar>
       {msg && <p className="text-sm text-gray-700">{msg}</p>}
       {cands && (!cands.length ? <p className="text-sm text-gray-400">찾은 재공이 없어요.</p>
         : cands.map(c => <Candidate key={c.norm} c={c} onSaved={(m) => { setMsg(m); search(); loadGroups() }} onEdit={onEdit} />))}

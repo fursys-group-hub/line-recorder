@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { api, f1, pct, Pill, Setup, Editor } from '../st/ui'
+import { FilterBar, Field, SearchSelect, TextBox } from '../filters'
 
 const ymd = (s: string | null) => s ? `${s.slice(2, 4)}.${+s.slice(4, 6)}.${+s.slice(6, 8)}` : ''
 type Row = { wip_code: string; equip: string; wip_name: string | null; plant: string | null; excluded: boolean; last_date: string | null; erp_sec: number | null
@@ -9,8 +10,11 @@ type Row = { wip_code: string; equip: string; wip_name: string | null; plant: st
 // 설비(가공라인)별 ST: 설비 고르기 / 공정·설비 글자 / 단품코드 로 찾기 → 재공별 ST 상태, 열기·등록
 export default function EquipPage() {
   const [equips, setEquips] = useState<any[] | null>(null)
-  const [mode, setMode] = useState<'equip' | 'q' | 'product'>('equip')
-  const [val, setVal] = useState('')
+  const [plant, setPlant] = useState('')
+  const [equip, setEquip] = useState('')
+  const [wip, setWip] = useState('')        // 재공코드·공정 이름
+  const [product, setProduct] = useState('')
+  const [stat, setStat] = useState('')
   const [rows, setRows] = useState<Row[] | null>(null)
   const [edit, setEdit] = useState<string | null>(null)
   const [need, setNeed] = useState(false)
@@ -19,15 +23,18 @@ export default function EquipPage() {
     if (r.needsMigration) return setNeed(true)
     setEquips((r.equips ?? []).filter((e: any) => !e.excluded))
   }
-  async function search(m = mode, v = val) {
-    if (!v.trim()) return setRows(null)
+  // 설비 > 단품코드 > 재공 글자 순으로 서버에서 찾고, 나머지 조건은 화면에서 거름
+  async function search(f = { equip, product, wip }) {
+    const [m, v] = f.equip ? ['equip', f.equip] : f.product.trim() ? ['product', f.product] : f.wip.trim() ? ['q', f.wip] : ['', '']
+    if (!m) return setRows(null)
     const r = await api(`/api/st/equip?${m}=${encodeURIComponent(v.trim())}`)
     setRows(r.rows ?? [])
   }
   useEffect(() => {
     loadEquips()
     const p = new URLSearchParams(window.location.search)   // 상단 통합 검색에서 들어올 때
-    for (const m of ['equip', 'q', 'product'] as const) { const v = p.get(m); if (v) { setMode(m); setVal(v); search(m, v); break } }
+    const f = { equip: p.get('equip') ?? '', product: p.get('product') ?? '', wip: p.get('q') ?? '' }
+    if (f.equip || f.product || f.wip) { setEquip(f.equip); setProduct(f.product); setWip(f.wip); search(f) }
   }, [])
   if (need) return <Setup onDone={() => { setNeed(false); loadEquips() }} />
 
@@ -40,38 +47,34 @@ export default function EquipPage() {
   }
 
   const plants = Array.from(new Set((equips ?? []).map(e => e.plant ?? '기타')))
+  const W = wip.trim().toUpperCase()
+  const shown = (rows ?? []).filter(r => (!W || equip === '' && !product.trim() || r.wip_code.includes(W) || (r.wip_name ?? '').toUpperCase().includes(W))
+    && (!stat || (stat === 'none' ? !r.st : stat === 'fixed' ? r.st?.balances.some(b => b.status === '확정' && !b.stale) : !!r.st && !r.st.balances.some(b => b.status === '확정' && !b.stale))))
   const multi = new Set<string>()   // 여러 설비를 거치는 재공
   if (rows) { const seen = new Set<string>(); rows.forEach(r => { if (seen.has(r.wip_code)) multi.add(r.wip_code); seen.add(r.wip_code) }) }
   return (
     <div className="space-y-4 max-w-[1400px]">
       <h1 className="text-lg font-semibold">설비(가공라인)별 ST</h1>
-      <div className="bg-white rounded-xl p-4 shadow-sm space-y-3">
-        <div className="flex gap-1 text-sm">
-          {([['equip', '설비 고르기'], ['q', '공정·설비 이름'], ['product', '단품코드']] as const).map(([k, l]) =>
-            <button key={k} onClick={() => { setMode(k); setVal(''); setRows(null) }} className={`px-3 py-1.5 rounded-lg ${mode === k ? 'bg-indigo-500 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{l}</button>)}
-        </div>
-        {mode === 'equip' ? (
-          !equips ? <p className="text-sm text-gray-400">불러오는 중…</p>
-            : !equips.length ? <p className="text-sm text-amber-700">설비가 아직 없어요. [데이터 올리기]에서 가공비와 월 가공실적을 올려 주세요.</p>
-              : <select value={val} onChange={e => { setVal(e.target.value); search('equip', e.target.value) }} className="border border-gray-300 rounded-lg px-3 py-2 text-sm min-w-[280px]">
-                  <option value="">설비를 고르세요</option>
-                  {plants.map(p => <optgroup key={p} label={p}>{equips.filter(e => (e.plant ?? '기타') === p).map(e => <option key={e.equip} value={e.equip}>{e.equip}</option>)}</optgroup>)}
-                </select>
-        ) : (
-          <form onSubmit={e => { e.preventDefault(); search() }} className="flex gap-2">
-            <input value={val} onChange={e => setVal(e.target.value)} placeholder={mode === 'q' ? '예: TILT 4000G, 틸트, ETHW001673' : '예: CH6800RAH'}
-              className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-72" />
-            <button className="bg-indigo-500 text-white rounded-lg px-4 text-sm">찾기</button>
-          </form>)}
-      </div>
+      {equips && !equips.length && <p className="text-sm text-amber-700">설비가 아직 없어요. [데이터 올리기]에서 가공비와 월 가공실적을 올려 주세요.</p>}
+      <FilterBar right={rows ? `${shown.length}건` : '설비를 고르거나 코드·이름을 넣고 찾기'}>
+        <Field label="생산처"><SearchSelect value={plant} onChange={v => { setPlant(v); setEquip('') }} options={plants.map(p => ({ value: p }))} width={150} /></Field>
+        <Field label="설비"><SearchSelect value={equip} width={240}
+          onChange={v => { setEquip(v); search({ equip: v, product, wip }) }}
+          options={(equips ?? []).filter(e => !plant || (e.plant ?? '기타') === plant).map(e => ({ value: e.equip, group: e.plant ?? '기타' }))} /></Field>
+        <Field label="재공코드 · 공정명"><TextBox value={wip} onChange={setWip} onEnter={() => search()} placeholder="예: TILT 4000G, ETHW001673" width={220} /></Field>
+        <Field label="단품코드"><TextBox value={product} onChange={setProduct} onEnter={() => search()} placeholder="예: CH6800RAH" width={160} /></Field>
+        <Field label="상태"><SearchSelect value={stat} onChange={setStat} width={150}
+          options={[{ value: 'none', label: 'ST 없음' }, { value: 'draft', label: 'ST 있음 · 미확정' }, { value: 'fixed', label: '확정' }]} /></Field>
+        <button onClick={() => search()} className="bg-indigo-500 text-white rounded-lg px-4 py-1.5 text-sm">찾기</button>
+      </FilterBar>
 
       {rows && (
         <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
-          {!rows.length ? <p className="p-4 text-sm text-gray-400">찾은 재공이 없어요.</p> : (
+          {!shown.length ? <p className="p-4 text-sm text-gray-400">찾은 재공이 없어요.</p> : (
             <table className="w-full text-sm">
               <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['설비', '재공코드', '재공명', 'ERP 공수(초)', '상태', '인원별 C/T (확정)', '최근 실적', ''].map(h => <th key={h} className="px-3 py-2 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
               <tbody>
-                {rows.map(r => {
+                {shown.map(r => {
                   const one = r.st?.balances.find(b => b.headcount === 1 && b.status === '확정' && !b.stale)
                   const diff = one?.cycle_sec && r.erp_sec ? one.cycle_sec / r.erp_sec - 1 : null
                   return (

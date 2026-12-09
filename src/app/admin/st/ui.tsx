@@ -1,5 +1,6 @@
 'use client'
 import { Fragment, useEffect, useRef, useState } from 'react'
+import { Field, SearchSelect, TextBox, optsOf, lineGroup } from '../filters'
 import { balance, crewCycle, isCustomCode, parseVideos } from '@/lib/st'
 
 // ───────────────────────── 공통 ─────────────────────────
@@ -169,11 +170,26 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
 
       <section>
         <h3 className="font-semibold text-sm mb-2">② 가공·서브 공정 <span className="text-xs text-gray-400 font-normal">— ERP 가공비 행. 공정 ST는 공정 코드별 1개라 같은 공정을 쓰는 모든 단품에 함께 쓰여요</span></h3>
-        <p className="text-xs text-gray-400 mb-1.5">인·초 = 인원 × 초(개당). 생산일지 = 생산일지_가공의 최근 기준인원·표준시간 · 가공단가 공수 = 가공단가 ÷ 임률 {d.wage}원/초 · 차이는 인·초 기준 · <span className="bg-amber-100 text-amber-800 rounded px-1">노란 줄</span> = 생산일지와 우리 ST의 인원이 다름</p>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mb-2">
+          <span><span className="inline-block w-2.5 h-2.5 rounded-sm bg-slate-200 mr-1 align-middle" /><b className="text-gray-700">ERP 기준</b> — 생산일지_가공의 최근 기준인원·표준시간, 가공단가 ÷ 임률 {d.wage}원/초</span>
+          <span><span className="inline-block w-2.5 h-2.5 rounded-sm bg-indigo-200 mr-1 align-middle" /><b className="text-gray-700">앱 측정 ST</b> — 이 앱에서 측정·확정한 ST</span>
+          <span>인·초 = 인원 × 초(개당) · 차이 = 앱 ÷ ERP(인·초) − 1 · <span className="bg-amber-100 text-amber-800 rounded px-1">노란 줄</span> = ERP와 앱의 인원이 다름</span>
+        </div>
         {!procRows.length ? <p className="text-sm text-gray-400">가공비 데이터의 공정 행이 없어요.</p> : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['공정 코드', '공정명 · 세부 공정', '소요', '생산일지 인', '초', '인·초', '가공단가 공수(인·초)', '우리 인', '우리 초', '우리 인·초', '차이', '상태', '기록', ''].map((h, i) => <th key={i} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+              <thead className="text-xs text-gray-500">
+                <tr className="bg-gray-50">
+                  {['공정 코드', '공정명 · 세부 공정', '소요'].map(h => <th key={h} rowSpan={2} className="px-2 py-1.5 text-left font-medium whitespace-nowrap align-bottom">{h}</th>)}
+                  <th colSpan={4} className="px-2 py-1 text-center font-semibold text-slate-700 bg-slate-200 border-l-2 border-white">ERP 기준</th>
+                  <th colSpan={3} className="px-2 py-1 text-center font-semibold text-indigo-700 bg-indigo-100 border-l-2 border-white">앱 측정 ST</th>
+                  {['차이', '상태', '기록', ''].map((h, i) => <th key={i} rowSpan={2} className="px-2 py-1.5 text-left font-medium whitespace-nowrap align-bottom">{h}</th>)}
+                </tr>
+                <tr>
+                  {['생산일지 인', '초', '인·초', '가공단가 공수(인·초)'].map((h, i) => <th key={h} className={`px-2 py-1 text-right font-medium whitespace-nowrap bg-slate-100 ${i === 0 ? 'border-l-2 border-white' : ''}`}>{h}</th>)}
+                  {['인', '초', '인·초'].map((h, i) => <th key={h} className={`px-2 py-1 text-right font-medium whitespace-nowrap bg-indigo-50 ${i === 0 ? 'border-l-2 border-white' : ''}`}>{h}</th>)}
+                </tr>
+              </thead>
               <tbody>
                 {procRows.map((p: any) => {
                   const st = procSt.find(s => s.st_code === p.proc_code)
@@ -197,13 +213,13 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                       <td className="px-2 py-1.5 font-mono text-xs">{p.proc_code}</td>
                       <td className="px-2 py-1.5">{p.proc_name}{one1 && <div className="text-xs text-gray-400">{one1.step_name ?? ''} · {one1.equip}</div>}</td>
                       <td className="px-2 py-1.5 text-right">{p.qty ?? ''}</td>
-                      <td className={`px-2 py-1.5 text-right tabular-nums ${hcChanged ? 'text-amber-700 font-semibold' : ''}`}>{one1?.headcount ?? (steps.length ? '' : '—')}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">{one1 ? f1(one1.std_sec) : ''}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums font-medium">{logMan != null ? f1(logMan) : '—'}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums text-gray-500">{erpMan != null ? f1(erpMan) : '—'}</td>
-                      <td className={`px-2 py-1.5 text-right tabular-nums ${hcChanged ? 'text-amber-700 font-semibold' : ''}`}>{ourN ?? ''}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">{ourSec != null ? f1(ourSec) : ''}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums font-medium">{ourMan != null ? f1(ourMan) : ''}</td>
+                      <td className={`px-2 py-1.5 text-right tabular-nums bg-slate-50 border-l-2 border-white ${hcChanged ? 'text-amber-700 font-semibold' : ''}`}>{one1?.headcount ?? (steps.length ? '' : '—')}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums bg-slate-50">{one1 ? f1(one1.std_sec) : ''}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums font-medium bg-slate-50">{logMan != null ? f1(logMan) : '—'}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums text-gray-500 bg-slate-50">{erpMan != null ? f1(erpMan) : '—'}</td>
+                      <td className={`px-2 py-1.5 text-right tabular-nums bg-indigo-50/60 border-l-2 border-white ${hcChanged ? 'text-amber-700 font-semibold' : ''}`}>{ourN ?? ''}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums bg-indigo-50/60">{ourSec != null ? f1(ourSec) : ''}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums font-medium bg-indigo-50/60">{ourMan != null ? f1(ourMan) : ''}</td>
                       <td className={`px-2 py-1.5 text-right tabular-nums ${diff != null && Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : ''}`}>{diff != null ? pct(diff) : ''}{hcChanged && <div className="text-[11px] text-amber-700 font-medium whitespace-nowrap">인원 {one1.headcount} → {ourN}인</div>}</td>
                       <td className="px-2 py-1.5">{st ? <Pill s={st.version?.status ?? '측정'} /> : p.no_st ? <span className="text-xs text-gray-400 whitespace-nowrap">설비 공정 · ST 대상 아님</span> : <span className="text-xs text-red-600 font-medium">ST 없음</span>}</td>
                       <td className="px-2 py-1.5 text-xs text-gray-500">{nrec ? `${nrec}건` : ''}</td>
@@ -216,10 +232,12 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                         <td></td>
                         <td className="px-2 py-1">└ {s.step_name ?? ''} · {s.equip}</td>
                         <td></td>
-                        <td className="px-2 py-1 text-right tabular-nums">{s.headcount ?? ''}</td>
-                        <td className="px-2 py-1 text-right tabular-nums">{f1(s.std_sec)}</td>
-                        <td className="px-2 py-1 text-right tabular-nums">{f1((s.headcount ?? 1) * s.std_sec)}</td>
-                        <td colSpan={8}></td>
+                        <td className="px-2 py-1 text-right tabular-nums bg-slate-50 border-l-2 border-white">{s.headcount ?? ''}</td>
+                        <td className="px-2 py-1 text-right tabular-nums bg-slate-50">{f1(s.std_sec)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums bg-slate-50">{f1((s.headcount ?? 1) * s.std_sec)}</td>
+                        <td className="bg-slate-50"></td>
+                        <td colSpan={3} className="bg-indigo-50/60 border-l-2 border-white"></td>
+                        <td colSpan={4}></td>
                       </tr>))}
                   </Fragment>)
                 })}
@@ -551,7 +569,11 @@ function Settings({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
 export function Manage({ ver, onEdit, onChanged }: { ver: number; onEdit: (c: string) => void; onChanged: () => void }) {
   const [open, setOpen] = useState<'' | 'list'>('')
   const [items, setItems] = useState<any[]>([])
+  const [kind, setKind] = useState(''); const [line, setLine] = useState(''); const [stat, setStat] = useState(''); const [q, setQ] = useState('')
   useEffect(() => { if (open === 'list') api('/api/st').then(r => setItems(r.items ?? [])) }, [open, ver])
+  const Q = q.trim().toUpperCase()
+  const list = items.filter(it => (!kind || (it.kind === '공정' ? '공정' : '조립') === kind) && (!line || it.line === line) && (!stat || (it.status ?? '') === stat)
+    && (!Q || it.st_code.toUpperCase().includes(Q) || (it.name ?? '').toUpperCase().includes(Q) || it.product_codes.some((c: string) => c.includes(Q))))
   return (
     <div className="bg-white rounded-xl p-5 shadow-sm">
       <div className="flex gap-2">
@@ -559,11 +581,18 @@ export function Manage({ ver, onEdit, onChanged }: { ver: number; onEdit: (c: st
         <a href="/admin/data" className="text-sm rounded-lg px-3 py-1.5 border border-gray-200">데이터 올리기 · 쿼리 안내 →</a>
       </div>
       {open === 'list' && (
-        <div className="overflow-x-auto mt-3">
+        <div className="overflow-x-auto mt-3 space-y-2">
+          <div className="flex flex-wrap gap-x-3 gap-y-2 items-end">
+            <Field label="구분"><SearchSelect value={kind} onChange={setKind} width={120} options={[{ value: '조립' }, { value: '공정' }]} /></Field>
+            <Field label="라인 · 설비"><SearchSelect value={line} onChange={setLine} options={optsOf(items.map(i => i.line), lineGroup)} /></Field>
+            <Field label="상태"><SearchSelect value={stat} onChange={setStat} width={130} options={optsOf(items.map(i => i.status))} /></Field>
+            <Field label="ST 코드 · 이름 · 단품코드"><TextBox value={q} onChange={setQ} placeholder="예: T80, CH6600" width={220} /></Field>
+            <span className="ml-auto text-sm text-gray-500 self-center">{list.length}개</span>
+          </div>
           <table className="w-full text-sm">
             <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['구분', 'ST 코드', '이름', '라인', '상태', '요소', '정미 W(초)', '인원별 편성', '묶인 단품', '기록'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
             <tbody>
-              {items.map(it => (
+              {list.map(it => (
                 <tr key={it.st_code} onClick={() => onEdit(it.st_code)} className="border-t border-gray-100 cursor-pointer hover:bg-blue-50">
                   <td className="px-2 py-1.5 text-xs">{it.kind === '공정' ? '공정' : '조립'}</td>
                   <td className="px-2 py-1.5 font-mono text-xs">{it.st_code}</td>

@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { FilterBar, Field, SearchSelect, TextBox, optsOf, lineGroup } from '../filters'
 
 const STATUS = [
   { key:'진행', cls:'bg-blue-100 text-blue-700 border-blue-300', dot:'bg-blue-500' },
@@ -113,7 +114,8 @@ export default function DefectsPage() {
   const [loading, setLoading] = useState(true)
   const [dateFrom, setDateFrom] = useState(()=>{ const d=new Date(); d.setDate(d.getDate()-90); return d.toISOString().slice(0,10) })
   const [dateTo,   setDateTo]   = useState(()=>new Date().toISOString().slice(0,10))
-  const [filterLine, setFilterLine] = useState('ALL')
+  const [filterLine, setFilterLine] = useState('')
+  const [q, setQ] = useState('')
   const [filterStatus, setFilterStatus] = useState('미해결')
 
   useEffect(()=>{ load() },[dateFrom,dateTo])
@@ -131,7 +133,9 @@ export default function DefectsPage() {
 
   const allLines = Array.from(new Set(records.map(r=>r.production_line).filter(Boolean))).sort()
   const filtered = records.filter(r=>{
-    if(filterLine!=='ALL' && r.production_line!==filterLine) return false
+    if(filterLine && r.production_line!==filterLine) return false
+    const Q=q.trim().toUpperCase()
+    if(Q && !`${r.item_code??''} ${r.item_name??''} ${r.defect_types??''} ${r.defect_materials??''}`.toUpperCase().includes(Q)) return false
     if(filterStatus==='ALL') return true
     if(filterStatus==='미지정') return !r.review_status
     if(filterStatus==='미해결') return r.review_status!=='종결'
@@ -154,25 +158,11 @@ export default function DefectsPage() {
         <span className="text-sm text-gray-400 whitespace-nowrap">{loading?'불러오는 중…':`총 ${filtered.length}건`}</span>
       </div>
 
-      <div className="bg-white rounded-xl p-4 shadow-sm flex flex-wrap gap-4 items-end">
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">시작일</label>
-          <input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-indigo-500" />
-        </div>
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">종료일</label>
-          <input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-indigo-500" />
-        </div>
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">라인</label>
-          <select value={filterLine} onChange={e=>setFilterLine(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm bg-white min-w-[160px] focus:outline-none">
-            <option value="ALL">전체 라인</option>
-            {allLines.map(l=><option key={l}>{l}</option>)}
-          </select>
-        </div>
+      <FilterBar>
+        <Field label="시작일"><input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-indigo-500" /></Field>
+        <Field label="종료일"><input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-indigo-500" /></Field>
+        <Field label="라인"><SearchSelect value={filterLine} onChange={setFilterLine} options={optsOf(allLines, lineGroup)} /></Field>
+        <Field label="품목코드 · 부품명 · 불량"><TextBox value={q} onChange={setQ} placeholder="예: CH6600, 오염" width={200} /></Field>
         <div className="flex gap-1.5 ml-auto">
           {(['ALL','미해결','진행','종결','보류','미지정'] as const).map(s=>(
             <button key={s} onClick={()=>setFilterStatus(s)}
@@ -181,7 +171,7 @@ export default function DefectsPage() {
             </button>
           ))}
         </div>
-      </div>
+      </FilterBar>
 
       {loading ? (
         <div className="py-20 text-center text-gray-400 text-sm">불러오는 중…</div>
