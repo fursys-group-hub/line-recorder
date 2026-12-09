@@ -65,7 +65,7 @@ export default function AdminPlans() {
         <div className="flex gap-2">
           {(['active','all','completed'] as const).map(s => (
             <button key={s} onClick={() => setFilterStatus(s)}
-              className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors ${filterStatus===s?'bg-gray-900 text-white':'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+              className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors ${filterStatus===s?'bg-indigo-500 text-white':'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
               {s==='all'?'전체':s==='active'?'진행중':'완료'}
             </button>
           ))}

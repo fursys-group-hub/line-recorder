@@ -64,7 +64,7 @@ function EquipImport({ onDone }: { onDone: () => void }) {
   }
   return (
     <div>
-      <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-gray-900'}`}>월 가공실적 CSV 올리기
+      <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-indigo-500'}`}>월 가공실적 CSV 올리기
         <input type="file" accept=".csv,.txt" onChange={onFile} disabled={busy} className="hidden" /></label>
       <p className="text-xs text-gray-500 mt-1">재공이 거치는 설비를 연결하고, 새 설비·실적 끊긴 설비를 찾아요. 같은 기간을 다시 올려도 겹치지 않아요.</p>
       {msg && <p className="text-xs text-gray-700 mt-1">{msg}</p>}

@@ -79,7 +79,7 @@ export default function MaterialsPage() {
       <div className="flex flex-wrap gap-2">
         {['ALL',...CATEGORIES].map(c=>(
           <button key={c} onClick={()=>setFilter(c)}
-            className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${filter===c?'bg-gray-900 text-white':'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+            className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${filter===c?'bg-indigo-500 text-white':'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
             {c==='ALL'?'전체':c}
           </button>
         ))}

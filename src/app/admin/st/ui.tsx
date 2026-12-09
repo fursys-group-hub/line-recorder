@@ -48,7 +48,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
     <div className="bg-white rounded-xl p-6 shadow-sm max-w-2xl">
       <h1 className="text-lg font-semibold mb-2">ST 관리 — DB 준비</h1>
       <p className="text-sm text-gray-600 leading-relaxed">처음 한 번만 하면 돼요. ST 표를 만들고 ① 컨플 LB 분석 10개 조립 ST ② 라인레코더 로트 마감 ST 기록(6월 이후 — 만타 FTC3·T50 2세대 조립·가공 공정)을 넣어요. 라인레코더 기존 기록은 바꾸지 않아요.</p>
-      <button onClick={run} disabled={busy} className="mt-4 bg-gray-900 text-white text-sm rounded-lg px-4 py-2 disabled:bg-gray-400">DB 준비하기</button>
+      <button onClick={run} disabled={busy} className="mt-4 bg-indigo-500 text-white text-sm rounded-lg px-4 py-2 disabled:bg-gray-400">DB 준비하기</button>
       {msg && <p className="text-sm text-gray-600 mt-3">{msg}</p>}
     </div>
   )
@@ -72,7 +72,7 @@ export function Search({ onPick }: { onPick: (c: string) => void }) {
       <form onSubmit={go} className="flex gap-2 mt-3">
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="예: CH5200, T51HLDA0KK, CH6800RAH" autoFocus
           className="w-96 max-w-full border-2 border-gray-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-gray-700" />
-        <button className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm">찾기</button>
+        <button className="bg-indigo-500 text-white rounded-lg px-4 py-2 text-sm">찾기</button>
       </form>
       {list && list.length > 1 && (
         <div className="flex flex-wrap gap-1.5 mt-3">
@@ -127,7 +127,7 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
         {d.colors.length > 1 && (
           <div className="flex flex-wrap gap-1 mt-2 items-center"><span className="text-xs text-gray-500 mr-1">색상</span>
             {d.colors.map((c: any) => <button key={c.product_color} onClick={() => load(c.product_color)}
-              className={`text-xs border rounded-full px-2 py-0.5 font-mono ${c.product_color === d.color ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200'}`}>{c.product_color || '(없음)'}</button>)}
+              className={`text-xs border rounded-full px-2 py-0.5 font-mono ${c.product_color === d.color ? 'bg-indigo-500 text-white border-indigo-500' : 'border-gray-200'}`}>{c.product_color || '(없음)'}</button>)}
           </div>)}
         {!d.procs.length && <p className="text-xs text-amber-700 mt-2">가공비 데이터에 이 단품이 없어요 (신제품이거나 가공비 CSV 미반영). 조립 ST와 기록만 보여요.</p>}
       </div>
@@ -148,7 +148,7 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
               <div className="flex items-center gap-2 flex-wrap">
                 <b>{st.name ?? st.st_code}</b> {st.version && <Pill s={st.version.status}>{st.version.status} v{st.version.version_no}</Pill>}
                 <span className="text-xs text-gray-500">정미 W {f1(W(st.elements))}초 · 요소 {st.elements.length}개 · 라인 {st.line ?? '—'} · 묶인 단품 {st.product_codes.length}개</span>
-                <button onClick={() => onEdit(st.st_code)} className="ml-auto text-sm bg-gray-900 text-white rounded-lg px-3 py-1">열기 · 인원별 편성</button>
+                <button onClick={() => onEdit(st.st_code)} className="ml-auto text-sm bg-indigo-500 text-white rounded-lg px-3 py-1">열기 · 인원별 편성</button>
               </div>
               <div className="flex flex-wrap gap-2 mt-2">
                 {st.balances.length ? st.balances.map(b => { const x = balInfo(st, b); const fixed = b.status === '확정' && !x.stale; return (
@@ -278,7 +278,7 @@ export function Editor({ code, onClose }: { code: string; onClose: () => void })
         </div>
         <div className="px-5 pt-3 flex gap-1 text-sm flex-wrap">
           {([['bal', '인원별 편성'], ['els', '요소작업 (세분화·수정)'], ['ai', 'AI 영상 분석'], ['set', '단품 묶음·설정'], ['rec', '기록·이력']] as const).map(([k, l]) =>
-            <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg ${tab === k ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>)}
+            <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg ${tab === k ? 'bg-indigo-500 text-white' : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>)}
         </div>
         <div className="p-5">
           {!d ? <p className="text-sm text-gray-400">불러오는 중…</p> : !d.ok ? <p className="text-sm text-red-500">{d.error}</p> : (
@@ -333,7 +333,7 @@ function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
           <span className="text-sm font-medium">인원</span>
           {Array.from({ length: Math.min(8, els.length) }, (_, i) => i + 1).map(m => {
             const b = st.balances.find(x => x.headcount === m)
-            return <button key={m} onClick={() => setN(m)} className={`text-sm rounded-lg px-3 py-1.5 border ${nn === m ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200'}`}>
+            return <button key={m} onClick={() => setN(m)} className={`text-sm rounded-lg px-3 py-1.5 border ${nn === m ? 'bg-indigo-500 text-white border-indigo-500' : 'border-gray-200'}`}>
               {m}인{b ? (b.status === '확정' ? ' ✔' : ' ·') : ''}</button>
           })}
           <span className="text-xs text-gray-400 ml-1">✔ 확정 · 초안</span>
@@ -430,7 +430,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
       <div className="bg-white rounded-xl p-4 shadow-sm flex gap-2 items-center flex-wrap">
         <input value={reason} onChange={e => setReason(e.target.value)} placeholder="바꾼 이유 (필수)" className="flex-1 min-w-[240px] border border-gray-200 rounded-lg px-3 py-2 text-sm" />
         <select value={status} onChange={e => setStatus(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-2 text-sm">{['추정', '측정', '확정', '검증'].map(s => <option key={s}>{s}</option>)}</select>
-        <button onClick={save} className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm">새 버전으로 저장</button>
+        <button onClick={save} className="bg-indigo-500 text-white rounded-lg px-4 py-2 text-sm">새 버전으로 저장</button>
         {msg && <span className="text-sm text-gray-600">{msg}</span>}
       </div>
     </div>
@@ -465,7 +465,7 @@ function Settings({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
         {inp('video_url', '대표 작업 영상 (유튜브)', 'https://youtu.be/…', true)}
         {inp('note', '메모', '', true)}
       </div>
-      <div className="flex gap-2 items-center"><button onClick={save} className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm">저장</button>{msg && <span className="text-sm text-gray-600">{msg}</span>}</div>
+      <div className="flex gap-2 items-center"><button onClick={save} className="bg-indigo-500 text-white rounded-lg px-4 py-2 text-sm">저장</button>{msg && <span className="text-sm text-gray-600">{msg}</span>}</div>
     </div>
   )
 }
@@ -478,7 +478,7 @@ export function Manage({ ver, onEdit, onChanged }: { ver: number; onEdit: (c: st
   return (
     <div className="bg-white rounded-xl p-5 shadow-sm">
       <div className="flex gap-2">
-        <button onClick={() => setOpen(open === 'list' ? '' : 'list')} className={`text-sm rounded-lg px-3 py-1.5 border ${open === 'list' ? 'bg-gray-900 text-white' : 'border-gray-200'}`}>전체 ST 목록</button>
+        <button onClick={() => setOpen(open === 'list' ? '' : 'list')} className={`text-sm rounded-lg px-3 py-1.5 border ${open === 'list' ? 'bg-indigo-500 text-white' : 'border-gray-200'}`}>전체 ST 목록</button>
         <a href="/admin/data" className="text-sm rounded-lg px-3 py-1.5 border border-gray-200">데이터 올리기 · 쿼리 안내 →</a>
       </div>
       {open === 'list' && (
@@ -616,7 +616,7 @@ export function CodePanel({ onChanged }: { onChanged: () => void }) {
       <div className="grid lg:grid-cols-3 gap-4 mt-3 text-sm">
         <div>
           <div className="text-xs text-gray-500 mb-1">① 출고량 파일로 갱신 (그룹사 의자 출고량 CSV를 받을 때마다)</div>
-          <label className="inline-block bg-gray-900 text-white rounded-lg px-4 py-2 cursor-pointer">CSV 올리기
+          <label className="inline-block bg-indigo-500 text-white rounded-lg px-4 py-2 cursor-pointer">CSV 올리기
             <input type="file" accept=".csv,.txt,.tsv" onChange={onFile} className="hidden" /></label>
           <p className="text-xs text-gray-400 mt-1">색상은 떼고(CH5200-A941L → CH5200) 저장해요. 같은 코드는 최신 시리즈로 바뀌어요.</p>
         </div>
@@ -626,7 +626,7 @@ export function CodePanel({ onChanged }: { onChanged: () => void }) {
             <input value={nc.code} onChange={e => setNc({ ...nc, code: e.target.value })} placeholder="단품코드" required className="w-32 border border-gray-200 rounded-lg px-2 py-2 font-mono" />
             <input value={nc.series} onChange={e => setNc({ ...nc, series: e.target.value })} placeholder="시리즈" required className="w-28 border border-gray-200 rounded-lg px-2 py-2" />
             <input value={nc.name} onChange={e => setNc({ ...nc, name: e.target.value })} placeholder="단품명 (선택)" className="flex-1 min-w-[120px] border border-gray-200 rounded-lg px-2 py-2" />
-            <button className="bg-gray-900 text-white rounded-lg px-3 py-2">추가</button>
+            <button className="bg-indigo-500 text-white rounded-lg px-3 py-2">추가</button>
           </div>
           {!!info?.manual?.length && (
             <ul className="mt-2 text-xs text-gray-600 max-h-28 overflow-auto divide-y divide-gray-100">
@@ -782,7 +782,7 @@ export function ProcImport({ onDone }: { onDone: () => void }) {
   return (
     <div>
       <div className="text-xs text-gray-500 mb-1">가공비 데이터 (데이터링크 쿼리 결과)</div>
-      <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-gray-900'}`}>가공비 CSV 올리기
+      <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-indigo-500'}`}>가공비 CSV 올리기
         <input type="file" accept=".csv,.txt" onChange={onFile} disabled={busy} className="hidden" /></label>
       <p className="text-xs text-gray-500 mt-1">{sum ? `제품 ${sum.products.toLocaleString()}개(색상 ${sum.variants.toLocaleString()}) · 연결 ${sum.links.toLocaleString()}건 · 공정 ${sum.procs.toLocaleString()} · 라인 ${sum.lines}${sum.updated_at ? ` · 최근 ${dt(sum.updated_at)}` : ''}` : ''}</p>
       {msg && <p className="text-xs text-gray-700 mt-1">{msg}</p>}
@@ -841,14 +841,14 @@ function AiTab({ st, onApplied }: { st: St; onApplied: () => void }) {
         </div>
         {!d.configured ? <ManualAi st={st} url={url} ctx={ctx} onDone={(id) => { setSel(id); load() }} /> : (
         <div className="flex gap-2 items-center flex-wrap">
-          <button onClick={start} disabled={running || !d.configured} className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm disabled:bg-gray-400">{running ? '분석 중…' : 'AI 분석 시작'}</button>
+          <button onClick={start} disabled={running || !d.configured} className="bg-indigo-500 text-white rounded-lg px-4 py-2 text-sm disabled:bg-gray-400">{running ? '분석 중…' : 'AI 분석 시작'}</button>
           <input value={model} onChange={e => setModel(e.target.value)} placeholder="모델 (비우면 서버 기본값)" className="w-56 border border-gray-200 rounded-lg px-3 py-2 text-xs" />
           {msg && <span className="text-sm text-gray-600">{msg}</span>}
         </div>)}
         {!!d.jobs?.length && (
           <div className="flex gap-1.5 flex-wrap text-xs">
             {d.jobs.map((j: AiJob) => <button key={j.job_id} onClick={() => setSel(j.job_id)}
-              className={`border rounded-full px-2.5 py-1 ${sel === j.job_id ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200'}`}>
+              className={`border rounded-full px-2.5 py-1 ${sel === j.job_id ? 'bg-indigo-500 text-white border-indigo-500' : 'border-gray-200'}`}>
               #{j.job_id} {dt(j.created_at)} · {j.status}</button>)}
           </div>)}
       </div>
@@ -891,7 +891,7 @@ function ManualAi({ st, url, ctx, onDone }: { st: St; url: string; ctx: string; 
       <textarea value={text} onChange={e => setText(e.target.value)} rows={5} placeholder={'결과 붙여넣기 — 예)\n회차|WP|WP이름|순번|요소작업|시작초|완료초|낭비요소|가치|준비|메모\n1|1|등판 준비|1|등판 지그 안착|0|8|-|VA|내준비|'}
         className="w-full border border-gray-200 rounded-lg px-3 py-2 text-xs font-mono bg-white" />
       <div className="flex gap-2 items-center">
-        <button onClick={load} disabled={!text.trim()} className="bg-gray-900 text-white rounded-lg px-4 py-1.5 text-sm disabled:bg-gray-400">결과 불러오기</button>
+        <button onClick={load} disabled={!text.trim()} className="bg-indigo-500 text-white rounded-lg px-4 py-1.5 text-sm disabled:bg-gray-400">결과 불러오기</button>
         {msg && <span className="text-sm text-gray-700">{msg}</span>}
       </div>
     </div>

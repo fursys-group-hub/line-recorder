@@ -14,7 +14,7 @@ export default function GroupsPage() {
       <h1 className="text-lg font-semibold">묶음 관리</h1>
       <div className="flex gap-1 text-sm">
         {([['dan', '단품 묶음 (조립 ST)'], ['wip', '재공 묶음 (가공 ST)']] as const).map(([k, l]) =>
-          <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg ${tab === k ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>)}
+          <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg ${tab === k ? 'bg-indigo-500 text-white' : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>)}
       </div>
       {tab === 'dan' ? <DanTab key={ver} onEdit={setEdit} onNeed={() => setNeed(true)} /> : <WipTab key={ver} onEdit={setEdit} onNeed={() => setNeed(true)} />}
       {edit && <Editor code={edit} onClose={() => { setEdit(null); setVer(v => v + 1) }} />}
@@ -68,7 +68,7 @@ function WipTab({ onEdit, onNeed }: { onEdit: (c: string) => void; onNeed: () =>
       <p className="text-sm text-gray-500">층·색상·내수/수출만 다르고 같은 작업을 하는 재공(예: [1층]/[2층]/[3층] TILT 4000G)을 대표 재공 하나의 가공 ST로 묶어요. 이름 앞의 [..]·(..)·n층) 과 끝의 ', 색상', 공백·_·- 는 무시하고 같은 이름끼리 모아 보여 줘요.</p>
       <form onSubmit={search} className="flex gap-2">
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="재공 이름 (예: TILT 4000G)" className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-80" />
-        <button className="bg-gray-900 text-white rounded-lg px-4 text-sm">명칭 찾기</button>
+        <button className="bg-indigo-500 text-white rounded-lg px-4 text-sm">명칭 찾기</button>
       </form>
       {msg && <p className="text-sm text-gray-700">{msg}</p>}
       {cands && (!cands.length ? <p className="text-sm text-gray-400">찾은 재공이 없어요.</p>

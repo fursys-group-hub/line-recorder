@@ -48,7 +48,7 @@ export default function EquipPage() {
       <div className="bg-white rounded-xl p-4 shadow-sm space-y-3">
         <div className="flex gap-1 text-sm">
           {([['equip', '설비 고르기'], ['q', '공정·설비 이름'], ['product', '단품코드']] as const).map(([k, l]) =>
-            <button key={k} onClick={() => { setMode(k); setVal(''); setRows(null) }} className={`px-3 py-1.5 rounded-lg ${mode === k ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{l}</button>)}
+            <button key={k} onClick={() => { setMode(k); setVal(''); setRows(null) }} className={`px-3 py-1.5 rounded-lg ${mode === k ? 'bg-indigo-500 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{l}</button>)}
         </div>
         {mode === 'equip' ? (
           !equips ? <p className="text-sm text-gray-400">불러오는 중…</p>
@@ -61,7 +61,7 @@ export default function EquipPage() {
           <form onSubmit={e => { e.preventDefault(); search() }} className="flex gap-2">
             <input value={val} onChange={e => setVal(e.target.value)} placeholder={mode === 'q' ? '예: TILT 4000G, 틸트, ETHW001673' : '예: CH6800RAH'}
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-72" />
-            <button className="bg-gray-900 text-white rounded-lg px-4 text-sm">찾기</button>
+            <button className="bg-indigo-500 text-white rounded-lg px-4 text-sm">찾기</button>
           </form>)}
       </div>
 
