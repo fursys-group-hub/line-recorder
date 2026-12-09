@@ -17,6 +17,7 @@ export default function DataPage() {
         <div><div className="text-sm font-semibold mb-2">② 월 가공실적 <span className="text-xs text-gray-400 font-normal">월 1회 · 가공비 다음에</span></div><EquipImport onDone={loadLogs} /></div>
       </div>
       <CodePanel onChanged={() => {}} />
+      <MasterImport />
       <DataGuide />
       <div className="bg-white rounded-xl p-5 shadow-sm">
         <h2 className="font-semibold text-sm mb-2">올리기 이력</h2>
@@ -66,6 +67,46 @@ function EquipImport({ onDone }: { onDone: () => void }) {
       <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-indigo-500'}`}>월 가공실적 CSV 올리기
         <input type="file" accept=".csv,.txt" onChange={onFile} disabled={busy} className="hidden" /></label>
       <p className="text-xs text-gray-500 mt-1">재공이 거치는 설비를 연결하고, 새 설비·실적 끊긴 설비를 찾아요. 같은 기간을 다시 올려도 겹치지 않아요.</p>
+      {msg && <p className="text-xs text-gray-700 mt-1">{msg}</p>}
+    </div>
+  )
+}
+
+// 시디즈 사별단품마스터목록(엑셀·CSV) → 상/제품구분. 시리즈별 ST 점검표가 '제품'만 집계해요
+function MasterImport() {
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0]; e.target.value = ''
+    if (!f) return
+    setBusy(true); setMsg('파일 읽는 중…')
+    const XLSX = await import('xlsx')
+    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' })
+    const out: [string, string][] = []
+    for (const name of wb.SheetNames) {   // 행이 많으면 시트가 여러 개로 나뉘어 있음
+      const rows: any[][] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' })
+      const hi = rows.slice(0, 10).findIndex(r => r.some(x => String(x).trim() === '단품코드') && r.some(x => String(x).trim() === '상/제품구분'))
+      if (hi < 0) continue
+      const h = rows[hi].map(x => String(x).trim()), c = h.indexOf('단품코드'), t = h.indexOf('상/제품구분')
+      for (const r of rows.slice(hi + 1)) if (r[c] && r[t]) out.push([String(r[c]).trim(), String(r[t]).trim()])
+    }
+    if (!out.length) { setBusy(false); setMsg('단품코드·상/제품구분 열을 찾지 못했어요. 사별단품마스터목록 파일인지 확인해 주세요'); return }
+    for (let i = 0; i < out.length; i += 20000) {
+      setMsg(`올리는 중… ${Math.min(i + 20000, out.length).toLocaleString()}/${out.length.toLocaleString()}행`)
+      const send = () => api('/api/st/codes', 'PUT', { rows: out.slice(i, i + 20000), reset: i === 0 })
+      let r = await send()
+      if (r.needsMigration) { await api('/api/st/setup', 'POST', {}); r = await send() }
+      if (!r.ok) { setBusy(false); setMsg(r.error ?? '저장 실패'); return }
+    }
+    const goods = new Set(out.filter(r => r[1] === '제품').map(r => r[0].toUpperCase().split('-')[0])).size
+    setBusy(false); setMsg(`완료: ${out.length.toLocaleString()}행 · 제품 단품코드 ${goods.toLocaleString()}개`)
+  }
+  return (
+    <div className="bg-white rounded-xl p-5 shadow-sm">
+      <div className="text-sm font-semibold mb-2">사별단품마스터목록 <span className="text-xs text-gray-400 font-normal">신제품이 생길 때</span></div>
+      <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-indigo-500'}`}>사별단품마스터 엑셀 올리기
+        <input type="file" accept=".xlsx,.xls,.csv" onChange={onFile} disabled={busy} className="hidden" /></label>
+      <p className="text-xs text-gray-500 mt-1">시디즈 사별단품마스터목록의 <b>상/제품구분</b>을 읽어, 시리즈별 ST 점검표에서 <b>제품</b>만 세요 (상품은 제외). 올릴 때마다 전체를 바꿔요.</p>
       {msg && <p className="text-xs text-gray-700 mt-1">{msg}</p>}
     </div>
   )

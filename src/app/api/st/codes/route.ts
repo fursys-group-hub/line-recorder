@@ -83,3 +83,34 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ ok: false, error: '삭제 실패' }, { status: 500 })
   }
 }
+
+// 시디즈 사별단품마스터목록의 상/제품구분: { rows: [[단품코드, 상/제품구분], ...], reset: 첫 묶음이면 true (전체 교체) }
+// 색상별로 여러 줄 → 색상 뗀 코드로 묶고, 하나라도 '제품'이면 제품
+export async function PUT(req: NextRequest) {
+  const body = await req.json().catch(() => ({}))
+  const rows: any[] = Array.isArray(body.rows) ? body.rows : []
+  const m = new Map<string, string>()
+  for (const r of rows) {
+    const code = baseCode(String(r?.[0] ?? '')), type = String(r?.[1] ?? '').trim()
+    if (!/^[A-Z0-9]{2,30}$/.test(code) || !type || type.length > 20) continue
+    if (m.get(code) !== '제품') m.set(code, type)
+  }
+  if (rows.length > 50000) return NextResponse.json({ ok: false, error: '한 번에 5만 행까지 보낼 수 있어요' }, { status: 400 })
+  const codes = Array.from(m.keys()), types = codes.map(c => m.get(c)!)
+  const client = await pool.connect()
+  try {
+    await client.query('begin')
+    if (body.reset) await client.query('delete from st_item_type')
+    await client.query(
+      `insert into st_item_type (item_code, prod_type)
+       select c, t from unnest($1::text[], $2::text[]) as x(c, t)
+       on conflict (item_code) do update set
+         prod_type = case when st_item_type.prod_type = '제품' then '제품' else excluded.prod_type end, updated_at = now()`, [codes, types])
+    await client.query('commit')
+    return NextResponse.json({ ok: true, codes: codes.length })
+  } catch (e: any) {
+    await client.query('rollback').catch(() => {})
+    if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })
+    return NextResponse.json({ ok: false, error: '저장 실패' }, { status: 500 })
+  } finally { client.release() }
+}

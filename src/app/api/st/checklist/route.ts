@@ -11,10 +11,20 @@ export const dynamic = 'force-dynamic'
 //   none = 연결된 조립 ST가 없음
 // 연결: 단품 묶음(product_codes)에 있으면 그것, 없으면 시리즈로 연결된 조립 ST (단품별 ST 화면과 같은 규칙)
 // '사용 코드' = 최근 12개월 출고량(qty12) > 0. 출고량을 아직 qty와 함께 안 올렸으면(qty12 없음) 모두 사용 코드로 봄
+// 사별단품마스터(st_item_type)를 올렸으면 상/제품구분 '제품'만 집계 (상품·마스터에 없는 코드는 건수만 알려 줌)
 export async function GET() {
   try {
-    const codes = (await pool.query(`select item_code, series, item_name, source, qty12::float8 as qty12 from st_code_series`)).rows
+    const all = (await pool.query(
+      `select c.item_code, c.series, c.item_name, c.source, c.qty12::float8 as qty12, t.prod_type
+       from st_code_series c left join st_item_type t using (item_code)`)).rows
       .filter(c => !isCustomCode(c.item_code, c.item_name))
+    const hasType = (await pool.query(`select exists (select 1 from st_item_type) as e`)).rows[0].e
+    const codes = hasType ? all.filter(c => c.prod_type === '제품') : all
+    const live = all.some(c => c.qty12 != null) ? all.filter(c => (c.qty12 ?? 0) > 0) : all   // 제외 건수도 사용 코드 기준
+    const skipped = hasType ? {
+      goods: live.filter(c => c.prod_type && c.prod_type !== '제품').length,
+      unknown: live.filter(c => !c.prod_type).length,
+    } : null
     const items = (await pool.query(
       `with latest as (select distinct on (st_code) st_code, version_id, status from st_version order by st_code, version_no desc)
        select i.st_code, i.name, i.product_codes, i.series,
@@ -35,16 +45,17 @@ export async function GET() {
         via: d ? '묶음' : linked.length ? '시리즈' : null, st: linked.map(x => ({ st_code: x.st_code, name: x.name, fixed: x.fixed })) }
       groups.set(c.series, [...(groups.get(c.series) ?? []), row])
     }
-    const series = Array.from(groups.entries()).map(([name, rows]) => {
-      const used = rows.filter(r => r.used)
+    // 출고 없는 코드(단종 등)는 빼고 사용 코드만
+    const series = Array.from(groups.entries()).map(([name, all]) => {
+      const rows = all.filter(r => r.used), used = rows
       return {
         series: name, total: rows.length, used: used.length,
         done: used.filter(r => r.status === 'done').length, st: used.filter(r => r.status === 'st').length,
         qty: used.reduce((s, r) => s + (r.qty ?? 0), 0), qtyDone: used.filter(r => r.status === 'done').reduce((s, r) => s + (r.qty ?? 0), 0),
         rows: rows.sort((a, b) => (b.qty ?? 0) - (a.qty ?? 0) || a.code.localeCompare(b.code)),
       }
-    }).sort((a, b) => b.qty - a.qty || b.used - a.used)
-    return NextResponse.json({ ok: true, hasQty, series })
+    }).filter(s => s.used).sort((a, b) => b.qty - a.qty || b.used - a.used)
+    return NextResponse.json({ ok: true, hasQty, hasType, skipped, series })
   } catch (e: any) {
     if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })
     return NextResponse.json({ ok: false, error: '조회 실패' }, { status: 500 })

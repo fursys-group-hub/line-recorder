@@ -178,4 +178,12 @@ alter table line_records add column if not exists review_status text;
 alter table line_records add column if not exists improve_due date;
 alter table line_records add column if not exists review_comment text;
 alter table line_records add column if not exists review_closed_at timestamptz;
+
+-- 17) 시디즈 사별단품마스터목록의 상/제품구분 (색상 뗀 단품코드 단위, 색상 중 하나라도 '제품'이면 제품).
+--     시리즈별 ST 점검표는 '제품'만 집계 (상품은 외주·수입이라 라인 ST 대상 아님)
+create table if not exists st_item_type (
+  item_code text primary key,
+  prod_type text not null,
+  updated_at timestamptz default now()
+);
 `
