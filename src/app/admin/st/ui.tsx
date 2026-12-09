@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { balance, crewCycle, isCustomCode, parseVideos } from '@/lib/st'
 
 // ───────────────────────── 공통 ─────────────────────────
-export type El = { seq?: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null }
+export type El = { seq?: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null; value_class?: string | null }
 export type Bal = { headcount: number; assign: number[]; cycle_sec: number | null; status: string; note: string | null; version_id: number; updated_at: string }
 export type St = {
   st_code: string; kind: string; name: string | null; line: string | null; line_code: string | null; product_codes: string[]; series: string[]
@@ -354,6 +354,7 @@ function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
             <div key={l} className="bg-gray-50 rounded-lg px-3 py-2"><div className="text-xs text-gray-500">{l}</div><div className="font-semibold tabular-nums">{v}</div></div>)}
         </div>
       </div>
+      {nn > 1 && <LobChart els={els} assign={assign} load={load} ct={ct} avg={w / nn} />}
       <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${Math.min(nn, 4)}, minmax(0,1fr))` }}>
         {Array.from({ length: nn }, (_, s) => (
           <div key={s} className={`bg-white rounded-xl p-3 shadow-sm border-2 ${load[s] === ct ? 'border-red-300' : 'border-transparent'}`}>
@@ -379,6 +380,53 @@ function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
       </div>
     </div>
   )
+}
+
+const VC: Record<string, { label: string; color: string }> = {
+  VA: { label: 'VA 가치 작업', color: '#16a34a' }, BVA: { label: 'BVA 필수 부수', color: '#2563eb' },
+  NVA: { label: 'NVA 낭비', color: '#ef4444' }, '': { label: '분류 없음', color: '#9ca3af' },
+}
+/** LOB(Line of Balance): 작업자별 작업시간 막대 — 요소작업을 VA/BVA/NVA 색으로 쌓고, C/T(가장 바쁜 사람)·평균선과 대기시간을 보여 줌 */
+function LobChart({ els, assign, load, ct, avg }: { els: El[]; assign: number[]; load: number[]; ct: number; avg: number }) {
+  if (!ct) return null
+  const H = 200, top = ct * 1.08
+  const y = (v: number) => H - v / top * H
+  const used = Array.from(new Set(els.map(e => VC[e.value_class ?? ''] ? (e.value_class ?? '') : '')))
+  const order = ['VA', 'BVA', 'NVA', ''].filter(c => used.includes(c))
+  const max = load.indexOf(ct), min = load.indexOf(Math.min(...load))
+  return (
+    <div className="bg-white rounded-xl p-4 shadow-sm">
+      <div className="flex items-baseline gap-3 flex-wrap mb-1">
+        <h4 className="font-semibold text-sm">작업자별 LOB</h4>
+        <span className="text-xs text-gray-500">가장 바쁜 {max + 1}번 {f1(ct)}초 · 가장 여유 있는 {min + 1}번 {f1(load[min])}초 · 차이 {f1(ct - load[min])}초</span>
+        <div className="ml-auto flex gap-3 text-xs text-gray-600">
+          {order.map(c => <span key={c} className="flex items-center gap-1"><span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: VC[c].color }} />{VC[c].label}</span>)}
+          <span className="flex items-center gap-1"><span className="inline-block w-2.5 h-2.5 rounded-sm border border-dashed border-gray-400" />대기</span>
+        </div>
+      </div>
+      <div className="relative mt-5 ml-10" style={{ height: H }}>
+        {[['C/T', ct, 'border-red-400', 'text-red-600'], ['평균', avg, 'border-gray-400', 'text-gray-500']].map(([l, v, b, t]) => (
+          <div key={l as string} className={`absolute left-0 right-0 border-t border-dashed ${b} pointer-events-none z-10`} style={{ top: y(v as number) }}>
+            <span className={`absolute -left-10 -translate-y-1/2 text-[11px] tabular-nums ${t}`}>{l} {f1(v as number)}</span>
+          </div>))}
+        <div className="absolute inset-0 flex items-end justify-around gap-3 border-b border-gray-200">
+          {load.map((L, s) => (
+            <div key={s} className="flex-1 max-w-[72px] h-full flex flex-col justify-end items-stretch relative">
+              <div className="absolute left-0 right-0 text-[11px] text-center tabular-nums text-gray-700 font-medium bg-white/80" style={{ bottom: L / top * H + 2 }}>{f1(L)}</div>
+              {ct - L > 0.05 && <div className="border border-dashed border-gray-300 rounded-t" style={{ height: (ct - L) / top * H }} title={`${s + 1}번 대기 ${f1(ct - L)}초`} />}
+              <div className="flex flex-col-reverse gap-[2px]">
+                {els.map((e, i) => assign[i] !== s + 1 || !e.sec ? null : (
+                  <div key={i} className="w-full first:rounded-b-none last:rounded-t" style={{ height: Math.max(1, e.sec / top * H - 2), background: (VC[e.value_class ?? ''] ?? VC['']).color }}
+                    title={`${i + 1}. ${e.element_name} — ${f1(e.sec)}초${e.value_class ? ` (${e.value_class})` : ''}`} />))}
+              </div>
+            </div>))}
+        </div>
+      </div>
+      <div className="flex justify-around gap-3 ml-10 mt-1">
+        {load.map((L, s) => <div key={s} className="flex-1 max-w-[72px] text-center text-xs"><div className={s === max ? 'text-red-600 font-semibold' : 'text-gray-700'}>{s + 1}번</div>{ct - L > 0.05 && <div className="text-[11px] text-gray-400 tabular-nums">대기 {f1(ct - L)}</div>}</div>)}
+      </div>
+      <p className="text-[11px] text-gray-400 mt-2">막대에 마우스를 올리면 요소작업 이름·시간이 보여요. 아래 카드에서 ◀ ▶로 요소작업을 옮기면 막대가 바로 바뀌어요.</p>
+    </div>)
 }
 
 /** 버전 근거: 측정 방법 + 링크(영상·서류)는 눌러서 열고, 나머지 글은 그대로 */
