@@ -30,7 +30,10 @@ export async function GET(req: NextRequest) {
     const meta = (await pool.query(`select series, item_name from st_code_series where item_code = $1`, [code])).rows[0] ?? null
     const procs = (await pool.query(
       `select pp.proc_code, p.proc_name, p.kind, pp.qty::float8 as qty, pp.unit_price::float8 as unit_price,
-              pp.product_name, ls.line_name, ls.base_headcount
+              pp.product_name, ls.line_name, ls.base_headcount,
+              -- 도장·쇼트는 설비라 ST 대상 아님: 이름에 '도장'·'쇼트'가 있거나, 거치는 설비가 모두 제외 설비(쇼트·도장)
+              (p.proc_name ~ '도장|쇼트' or (exists (select 1 from st_wip_equip w join st_equip e using (equip) where w.wip_code = pp.proc_code)
+                 and not exists (select 1 from st_wip_equip w join st_equip e using (equip) where w.wip_code = pp.proc_code and not e.excluded))) as no_st
        from st_product_proc pp join st_proc p using (proc_code)
        left join st_line_std ls on ls.line_code = pp.proc_code
        where pp.product_code = $1 and pp.product_color = $2

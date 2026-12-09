@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
                 (select count(distinct product_code)::int from st_product_proc pp where pp.proc_code = p.proc_code) as products,
                 (select count(*)::int from st_item i where i.kind = '라인 조립' and i.line_code = p.proc_code) as st_items,
                 ($1::timestamptz is not null and p.first_seen >= $1::timestamptz) as is_new
-         from st_proc p where p.kind = '라인' and p.proc_name like '라인]%' order by p.proc_name`, [logs.length === 2 ? logs[0].created_at : null])
+         from st_proc p where p.kind = '라인' and p.proc_name like '라인]%' and p.proc_name !~ '도장|쇼트' order by p.proc_name   -- 도장·쇼트 라인은 설비라 ST 대상 아님`, [logs.length === 2 ? logs[0].created_at : null])
       return NextResponse.json({ ok: true, lines: rows })
     }
     if (sp.get('list')) {

@@ -26,7 +26,7 @@ export async function GET() {
     const procLogs = await q(`select created_at from st_upload_log where kind = '가공비' order by created_at desc limit 2`)
     const newLines = procLogs.length === 2 ? await q(
       `select p.proc_code, p.proc_name, (select count(distinct product_code)::int from st_product_proc pp where pp.proc_code = p.proc_code) as products
-       from st_proc p where p.kind = '라인' and p.proc_name like '라인]%' and p.first_seen >= $1 order by p.proc_name`, [procLogs[0].created_at]) : []
+       from st_proc p where p.kind = '라인' and p.proc_name like '라인]%' and p.proc_name !~ '도장|쇼트' and p.first_seen >= $1 order by p.proc_name`, [procLogs[0].created_at]) : []
     // 새 설비: 마지막 가공실적 올리기에서 처음 나온 설비 / 실적 끊긴 설비: 마지막 실적이 전체 최신 실적보다 3개월 넘게 전
     const eqLog = (await q(`select summary from st_upload_log where kind = '가공실적' order by created_at desc limit 1`))[0]
     const latest = (await q(`select max(last_date) as d from st_equip`))[0]?.d as string | null

@@ -93,7 +93,9 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
   if (!d.ok) return <div className="bg-white rounded-xl p-5 shadow-sm text-sm text-red-500">{d.error ?? '불러오지 못했어요'}</div>
   const assembly: St[] = d.assembly, procSt: St[] = d.procSt, records: Rec[] = d.records
   const lineRows = d.procs.filter((p: any) => p.kind === '라인'), procRows = d.procs.filter((p: any) => p.kind === '공정')
-  const missing = procRows.filter((p: any) => !procSt.some(s => s.st_code === p.proc_code)).length + (assembly.length ? 0 : 1)
+  // 도장·쇼트 라인·공정은 설비라 ST 대상 아님 (no_st)
+  const noAssembly = lineRows.length > 0 && lineRows.every((l: any) => l.no_st)
+  const missing = procRows.filter((p: any) => !p.no_st && !procSt.some(s => s.st_code === p.proc_code)).length + (assembly.length || noAssembly ? 0 : 1)
 
   async function newProcSt(p: any) {
     const recs = records.filter(r => r.item_code === p.proc_code && r.st_seconds)
@@ -134,7 +136,9 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
 
       <section>
         <h3 className="font-semibold text-sm mb-2">① 조립 <span className="text-xs text-gray-400 font-normal">— 같은 조립 작업을 하는 단품코드끼리 하나의 조립 ST로 묶어요</span></h3>
-        {!assembly.length ? (
+        {!assembly.length && noAssembly ? (
+          <p className="text-sm text-gray-400">{lineRows.map((l: any) => l.proc_name).join(', ')} — 설비 라인이라 ST 대상 아님</p>
+        ) : !assembly.length ? (
           <div className="border border-dashed border-red-300 rounded-lg p-3 text-sm flex items-center gap-3 flex-wrap">
             <span className="text-red-600">조립 ST 없음</span>
             {lineRows[0] && <span className="text-gray-500 text-xs">ERP {lineRows[0].proc_name} · 가공단가 {lineRows[0].unit_price?.toLocaleString('ko-KR') ?? '—'}원</span>}
@@ -201,11 +205,11 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                       <td className="px-2 py-1.5 text-right tabular-nums">{ourSec != null ? f1(ourSec) : ''}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums font-medium">{ourMan != null ? f1(ourMan) : ''}</td>
                       <td className={`px-2 py-1.5 text-right tabular-nums ${diff != null && Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : ''}`}>{diff != null ? pct(diff) : ''}{hcChanged && <div className="text-[11px] text-amber-700 font-medium whitespace-nowrap">인원 {one1.headcount} → {ourN}인</div>}</td>
-                      <td className="px-2 py-1.5">{st ? <Pill s={st.version?.status ?? '측정'} /> : <span className="text-xs text-red-600 font-medium">ST 없음</span>}</td>
+                      <td className="px-2 py-1.5">{st ? <Pill s={st.version?.status ?? '측정'} /> : p.no_st ? <span className="text-xs text-gray-400 whitespace-nowrap">설비 공정 · ST 대상 아님</span> : <span className="text-xs text-red-600 font-medium">ST 없음</span>}</td>
                       <td className="px-2 py-1.5 text-xs text-gray-500">{nrec ? `${nrec}건` : ''}</td>
                       <td className="px-2 py-1.5 text-right">{st
                         ? <button onClick={() => onEdit(st.st_code)} className="text-xs border border-gray-300 rounded px-2 py-0.5">열기</button>
-                        : <button onClick={() => newProcSt(p)} className="text-xs border border-gray-300 rounded px-2 py-0.5">ST 등록</button>}</td>
+                        : p.no_st ? null : <button onClick={() => newProcSt(p)} className="text-xs border border-gray-300 rounded px-2 py-0.5">ST 등록</button>}</td>
                     </tr>
                     {steps.length > 1 && steps.map((s: any) => (
                       <tr key={s.equip} className="text-xs text-gray-500">
