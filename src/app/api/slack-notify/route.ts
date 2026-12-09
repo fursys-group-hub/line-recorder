@@ -5,6 +5,7 @@ export async function POST(req: NextRequest) {
   const body = await req.json()
   const record = body.record
   const edited = body.edited === true
+  const closed = body.closed === true   // 제품기술팀이 상태를 '종결'로 바꿈
 
   const mode = record?.mode
   if (mode !== 'lot' && mode !== 'quick') {
@@ -31,7 +32,9 @@ export async function POST(req: NextRequest) {
 
   // 모드별 헤더
   const suffix = edited ? '수정되었습니다 ✏️' : '등록되었습니다'
-  const header = mode === 'lot'
+  const header = closed
+    ? `✅ *불량 개선 조치가 완료되었습니다 (종결)*`
+    : mode === 'lot'
     ? `📋 *로트 마감 기록이 ${suffix}*`
     : `⚡ *빠른 불량 기록이 ${suffix}*`
 
@@ -74,6 +77,14 @@ export async function POST(req: NextRequest) {
         type: 'mrkdwn',
         text: `*불량 유형*\n${record.defect_types || '없음'}`
       }
+    })
+  }
+
+  // 종결 알림: 조치 내용
+  if (closed && record.review_comment && String(record.review_comment).trim()) {
+    blocks.push({
+      type: 'section',
+      text: { type: 'mrkdwn', text: `*🔧 조치 내용*\n${record.review_comment}` }
     })
   }
 
@@ -122,7 +133,7 @@ export async function POST(req: NextRequest) {
     ? { type: 'image', image_url: firstPhoto, alt_text: '불량 현장 사진' }
     : null
 
-  const fallbackText = mode === 'lot' ? '📋 로트 마감 기록 등록' : '⚡ 빠른 불량 기록 등록'
+  const fallbackText = closed ? '✅ 불량 개선 조치 완료' : mode === 'lot' ? '📋 로트 마감 기록 등록' : '⚡ 빠른 불량 기록 등록'
   const webhook = process.env.SLACK_WEBHOOK_URL
 
   if (!webhook) {

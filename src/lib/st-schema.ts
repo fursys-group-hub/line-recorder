@@ -1,6 +1,6 @@
 // ST(표준시간) 관리 DB 구조. 관리자 화면 'DB 준비하기'(/api/st/setup)가 이 SQL을 실행한다.
 // 여러 번 실행해도 안전(if not exists). 같은 내용: migrations/2026-11-17_st_manager.sql
-// 라인레코더 기존 표(line_records 등)는 바꾸지 않는다 — 읽기만 한다.
+// 라인레코더 기존 표(line_records 등)의 기존 칸은 바꾸지 않는다 — 처리 추적용 칸(16)만 더한다.
 export const ST_SCHEMA_SQL = `
 -- 1) 단품코드 ↔ 시리즈 (출고량 CSV로 갱신, 출고 없는 신제품은 직접 추가) — 조립 ST를 단품에 연결할 때 보조로 씀
 create table if not exists st_code_series (
@@ -172,4 +172,10 @@ alter table st_code_series add column if not exists qty12 numeric;
 alter table st_wip_equip add column if not exists step_name text;
 alter table st_wip_equip add column if not exists headcount int;
 alter table st_wip_equip add column if not exists std_sec numeric;
+
+-- 16) 불량 기록 처리 추적 (제품기술팀 검토): 상태(진행/종결/보류)·개선 일정·조치 내용·종결 시각
+alter table line_records add column if not exists review_status text;
+alter table line_records add column if not exists improve_due date;
+alter table line_records add column if not exists review_comment text;
+alter table line_records add column if not exists review_closed_at timestamptz;
 `

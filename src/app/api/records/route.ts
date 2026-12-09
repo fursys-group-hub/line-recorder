@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import pool from '@/lib/db'
 import { signPaths } from '@/lib/storage'
+import { NEEDS_MIGRATION } from '@/lib/st-db'
 
 const splitPaths = (v: unknown): string[] =>
   typeof v === 'string' && v.trim()
@@ -107,6 +108,15 @@ export async function PATCH(req: NextRequest) {
       update.yield_pct = inp > 0 ? ((good / inp) * 100).toFixed(2) : null
     }
 
+    // 종결로 바뀌는 순간을 기록하고(종결 시각), 제품기술팀 조치 완료를 슬랙에 알린다
+    let closedNow = false
+    if ('review_status' in update) {
+      const prev = (await pool.query('SELECT review_status FROM line_records WHERE id = $1', [id])).rows[0]
+      closedNow = update.review_status === '종결' && prev?.review_status !== '종결'
+      if (closedNow) update.review_closed_at = new Date().toISOString()
+      else if (update.review_status !== '종결') update.review_closed_at = null
+    }
+
     const keys = Object.keys(update)
     if (keys.length === 0) return NextResponse.json({ ok: true })
     const sets = keys.map((k, i) => `${k} = $${i + 1}`)
@@ -118,7 +128,7 @@ export async function PATCH(req: NextRequest) {
       vals,
     )
 
-    if (notify) {
+    if (notify || closedNow) {
       try {
         const { rows } = await pool.query('SELECT * FROM line_records WHERE id = $1', [id])
         if (rows[0]) {
@@ -126,14 +136,15 @@ export async function PATCH(req: NextRequest) {
           await fetch(`${origin}/api/slack-notify`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ record: rows[0], edited: true }),
+            body: JSON.stringify({ record: rows[0], edited: !closedNow, closed: closedNow }),
           })
         }
       } catch { /* 알림 실패는 수정 성공에 영향 주지 않음 */ }
     }
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, review_closed_at: update.review_closed_at })
   } catch (e: any) {
+    if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })
     return NextResponse.json({ ok: false, error: e?.message ?? '수정 실패' }, { status: 500 })
   }
 }

@@ -19,6 +19,7 @@ const MENU: { group: string; icon: string; items: Item[] }[] = [
     { href: '/admin/import', label: '계획·BOM 올리기' },
     { href: '/field', label: '불량 기록 (현장 화면)', ext: true },
     { href: '/admin/records', label: '점검 기록' },
+    { href: '/admin/defects', label: '불량 처리 추적' },
   ] },
   { group: '기준정보', icon: 'db', items: [
     { href: '/admin/data', label: '데이터 올리기' },
