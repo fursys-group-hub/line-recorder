@@ -26,15 +26,16 @@ export async function GET(req: NextRequest) {
          where i.kind = '공정' and cardinality(i.product_codes) > 0 order by i.name, i.st_code limit 300`)
       return NextResponse.json({ ok: true, groups: rows })
     }
-    const like = '%' + q.replace(/[%_]/g, '').split(/\s+/).filter(Boolean).join('%') + '%'
+    // 쉼표로 나누면 여러 이름을 한 번에 찾음 (예: TILT 4060G, 4050G 틸트)
+    const likes = q.split(',').map(t => t.replace(/[%_]/g, '').split(/\s+/).filter(Boolean).join('%')).filter(Boolean).map(t => `%${t}%`)
     const { rows } = await pool.query(
       `select p.proc_code as code, p.proc_name as name,
               (select round(avg(unit_price), 1)::float8 from st_product_proc pp where pp.proc_code = p.proc_code and pp.unit_price > 0) as price,
               (select coalesce(array_agg(w.equip order by w.equip), '{}') from st_wip_equip w join st_equip e using (equip) where w.wip_code = p.proc_code and not e.excluded) as equips,
               (select i.st_code from st_item i where i.kind = '공정' and (i.st_code = p.proc_code or p.proc_code = any (i.product_codes))
                  order by (i.st_code = p.proc_code) desc limit 1) as st_code
-       from st_proc p where p.kind = '공정' and (p.proc_name ilike $1 or p.proc_code ilike $1)
-       order by p.proc_name limit 400`, [like])
+       from st_proc p where p.kind = '공정' and (p.proc_name ilike any ($1::text[]) or p.proc_code ilike any ($1::text[]))
+       order by p.proc_name limit 400`, [likes])
     const by = new Map<string, any[]>()
     for (const r of rows) { const k = normName(r.name ?? r.code); by.set(k, [...(by.get(k) ?? []), { ...r, erp_sec: r.price != null ? r.price / wage : null }]) }
     const cands = Array.from(by.entries()).map(([norm, items]) => ({ norm, items })).sort((a, b) => b.items.length - a.items.length)
@@ -55,8 +56,17 @@ export async function PUT(req: NextRequest) {
   const client = await pool.connect()
   try {
     await client.query('begin')
-    const own = (await client.query(`select st_code from st_item where st_code = any ($1::text[])`, [codes])).rows.map(r => r.st_code)
-    if (own.length) {
+    const ownRows = (await client.query(`select st_code, cardinality(product_codes) as n from st_item where st_code = any ($1::text[])`, [codes])).rows
+    const own = ownRows.map(r => r.st_code)
+    if (own.length && b.drop === true) {
+      // 화면에서 '자기 ST 삭제'를 확인한 경우: 그 재공의 ST(버전·요소작업·편성·AI 분석)를 지우고 묶음에 넣음
+      const heads = ownRows.filter(r => r.n > 0).map(r => r.st_code)
+      if (heads.length) {
+        await client.query('rollback')
+        return NextResponse.json({ ok: false, error: `다른 재공을 묶고 있는 대표 재공이에요: ${heads.join(', ')} — 그 묶음을 먼저 풀거나, 그 재공을 대표로 골라 주세요` }, { status: 409 })
+      }
+      await client.query(`delete from st_item where st_code = any ($1::text[])`, [own])
+    } else if (own.length) {
       await client.query('rollback')
       return NextResponse.json({ ok: false, error: `자기 ST가 따로 있는 재공이 있어요: ${own.join(', ')} — 그 재공을 대표로 고르거나 묶음에서 빼 주세요` }, { status: 409 })
     }

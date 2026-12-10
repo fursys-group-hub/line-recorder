@@ -61,6 +61,7 @@ function WipTab({ onEdit, onNeed }: { onEdit: (c: string) => void; onNeed: () =>
   const [q, setQ] = useState('')
   const [cands, setCands] = useState<any[] | null>(null)
   const [msg, setMsg] = useState('')
+  const [one, setOne] = useState(false)   // 이름이 달라도 찾은 재공 전체를 한 묶음 후보로
   const loadGroups = () => api('/api/st/wipgroup').then(r => r.needsMigration ? onNeed() : setGroups(r.groups ?? []))
   useEffect(() => { loadGroups() }, [])
   async function search(e?: React.FormEvent) {
@@ -69,13 +70,15 @@ function WipTab({ onEdit, onNeed }: { onEdit: (c: string) => void; onNeed: () =>
   }
   return (
     <div className="space-y-3">
-      <p className="text-sm text-gray-500">층·색상·내수/수출만 다르고 같은 작업을 하는 재공(예: [1층]/[2층]/[3층] TILT 4000G)을 대표 재공 하나의 가공 ST로 묶어요. 이름 앞의 [..]·(..)·n층) 과 끝의 ', 색상', 공백·_·- 는 무시하고 같은 이름끼리 모아 보여 줘요.</p>
+      <p className="text-sm text-gray-500">층·색상·내수/수출만 다르고 같은 작업을 하는 재공(예: [1층]/[2층]/[3층] TILT 4000G)을 대표 재공 하나의 가공 ST로 묶어요. 이름 앞의 [..]·(..)·n층) 과 끝의 ', 색상', 공백·_·- 는 무시하고 같은 이름끼리 모아 보여 줘요. 이름이 다른 유사 형상(예: TILT 4060G 와 4050G 틸트)은 쉼표로 함께 찾고 '한 묶음으로 보기'를 켜서 묶어요.</p>
       <FilterBar>
-        <Field label="재공 이름"><TextBox value={q} onChange={setQ} onEnter={() => search()} placeholder="예: TILT 4000G" width={300} /></Field>
+        <Field label="재공 이름·코드 (쉼표로 여러 개)"><TextBox value={q} onChange={setQ} onEnter={() => search()} placeholder="예: TILT 4060G, 4050G 틸트" width={300} /></Field>
         <button onClick={() => search()} className="bg-indigo-500 text-white rounded-lg px-4 py-1.5 text-sm">명칭 찾기</button>
+        <label className="flex items-center gap-1 text-sm text-gray-700"><input type="checkbox" checked={one} onChange={e => setOne(e.target.checked)} />이름이 달라도 한 묶음으로 보기</label>
       </FilterBar>
       {msg && <p className="text-sm text-gray-700">{msg}</p>}
       {cands && (!cands.length ? <p className="text-sm text-gray-400">찾은 재공이 없어요.</p>
+        : one ? <Candidate key={'all:' + cands.map(c => c.norm).join('|')} c={{ norm: '찾은 재공 전체', items: cands.flatMap(c => c.items) }} onSaved={(m) => { setMsg(m); search(); loadGroups() }} onEdit={onEdit} />
         : cands.map(c => <Candidate key={c.norm} c={c} onSaved={(m) => { setMsg(m); search(); loadGroups() }} onEdit={onEdit} />))}
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
         <h2 className="font-semibold text-sm px-4 pt-4">지금 묶인 재공 {groups?.length ?? ''}묶음</h2>
@@ -101,9 +104,12 @@ function Candidate({ c, onSaved, onEdit }: { c: { norm: string; items: any[] }; 
   const toggle = (code: string) => setSel(s => { const n = new Set(s); n.has(code) ? n.delete(code) : n.add(code); return n })
   async function save() {
     setErr('')
-    const r = await api('/api/st/wipgroup', 'PUT', { rep, codes: Array.from(sel), name: c.items.find(i => i.code === rep)?.name })
+    // 대표가 아닌데 자기 ST가 있는 재공 → 그 ST를 지우고 묶음 (확인 받음)
+    const drop = c.items.filter(i => sel.has(i.code) && i.code !== rep && i.st_code === i.code).map(i => i.code)
+    if (drop.length && !confirm(`${drop.join(', ')} 의 자기 ST(요소작업·인원별 편성·버전 이력·AI 분석)를 삭제하고 대표 ${rep} 의 ST로 묶어요.\n삭제한 ST는 되돌릴 수 없어요. 계속할까요?`)) return
+    const r = await api('/api/st/wipgroup', 'PUT', { rep, codes: Array.from(sel), name: c.items.find(i => i.code === rep)?.name, drop: drop.length > 0 })
     if (!r.ok) return setErr(r.error)
-    onSaved(`${rep}${r.created ? ' (가공 ST 새로 만듦)' : ''} 에 ${sel.size - (sel.has(rep) ? 1 : 0)}개를 묶었어요`)
+    onSaved(`${rep}${r.created ? ' (가공 ST 새로 만듦)' : ''} 에 ${sel.size - (sel.has(rep) ? 1 : 0)}개를 묶었어요${drop.length ? ` · 자기 ST 삭제: ${drop.join(', ')}` : ''}`)
   }
   return (
     <div className="bg-white rounded-xl shadow-sm p-4">
@@ -124,7 +130,8 @@ function Candidate({ c, onSaved, onEdit }: { c: { norm: string; items: any[] }; 
               <td className="px-2 py-1 text-right tabular-nums">{i.price != null ? i.price.toLocaleString() : '—'}</td>
               <td className="px-2 py-1 text-right tabular-nums">{i.erp_sec != null ? `${f1(i.erp_sec)}초` : '—'}</td>
               <td className="px-2 py-1 text-xs">{i.equips.join(', ') || <span className="text-gray-400">미지정</span>}</td>
-              <td className="px-2 py-1 text-xs">{i.st_code ? <button onClick={() => onEdit(i.st_code)} className="underline">{i.st_code === i.code ? '자기 ST' : `묶음 ${i.st_code}`}</button> : ''}</td>
+              <td className="px-2 py-1 text-xs">{i.st_code ? <button onClick={() => onEdit(i.st_code)} className="underline">{i.st_code === i.code ? '자기 ST' : `묶음 ${i.st_code}`}</button> : ''}
+                {i.st_code === i.code && i.code !== rep && sel.has(i.code) && <div className="text-[11px] text-red-600 whitespace-nowrap">묶으면 이 ST 삭제</div>}</td>
             </tr>)
         })}</tbody>
       </table></div>
