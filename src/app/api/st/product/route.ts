@@ -40,7 +40,10 @@ export async function GET(req: NextRequest) {
        order by (p.kind = '라인') desc, pp.proc_code`, [code, color])).rows
     const assembly = await loadSt(await assemblyFor(code))
     const procCodes = procs.filter(p => p.kind === '공정').map(p => p.proc_code)
-    const procSt = await loadSt(procCodes)
+    // 재공 묶음에 들어 있는 재공은 대표 재공의 공정 ST를 같이 씀
+    const reps = procCodes.length ? (await pool.query(
+      `select st_code from st_item where kind = '공정' and product_codes && $1::text[]`, [procCodes])).rows.map(r => r.st_code) : []
+    const procSt = await loadSt(Array.from(new Set([...procCodes, ...reps])))
     const records = await loadRecords([code, ...procCodes])
     // 생산일지_가공의 세부 공정별 기준인원·표준시간 (월 가공실적 올릴 때 저장)
     const steps = procCodes.length ? (await pool.query(

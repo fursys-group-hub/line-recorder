@@ -97,7 +97,9 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
   const lineRows = d.procs.filter((p: any) => p.kind === '라인'), procRows = d.procs.filter((p: any) => p.kind === '공정')
   // 도장·쇼트 라인·공정은 설비라 ST 대상 아님 (no_st)
   const noAssembly = lineRows.length > 0 && lineRows.every((l: any) => l.no_st)
-  const missing = procRows.filter((p: any) => !p.no_st && !procSt.some(s => s.st_code === p.proc_code)).length + (assembly.length || noAssembly ? 0 : 1)
+  // 자기 ST가 없으면 재공 묶음 대표의 ST
+  const stOf = (c: string) => procSt.find(s => s.st_code === c) ?? procSt.find(s => s.kind === '공정' && s.product_codes.includes(c))
+  const missing = procRows.filter((p: any) => !p.no_st && !stOf(p.proc_code)).length + (assembly.length || noAssembly ? 0 : 1)
 
   const recsOf = (p: any) => records.filter(r => r.item_code === p.proc_code && r.st_seconds)
   async function newProcSt(p: any, v: number) {
@@ -191,7 +193,7 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
               </thead>
               <tbody>
                 {procRows.map((p: any) => {
-                  const st = procSt.find(s => s.st_code === p.proc_code)
+                  const st = stOf(p.proc_code)
                   const erpMan = p.unit_price != null ? p.unit_price / d.wage : null
                   const allSteps: any[] = (d.steps ?? []).filter((s: any) => s.wip_code === p.proc_code)
                   // ST 대상 세부 공정 = 쇼트·도장 등 제외 설비를 뺀 것. ERP 기준값·인원 비교도 이것만으로
@@ -224,7 +226,7 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                       <td className="px-2 py-1.5 text-right tabular-nums bg-indigo-50/60">{ourSec != null ? f1(ourSec) : ''}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums font-medium bg-indigo-50/60">{ourMan != null ? f1(ourMan) : ''}</td>
                       <td className={`px-2 py-1.5 text-right tabular-nums ${diff != null && Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : ''}`}>{diff != null ? pct(diff) : ''}{hcChanged && <div className="text-[11px] text-amber-700 font-medium whitespace-nowrap">인원 {one1.headcount} → {ourN}인</div>}</td>
-                      <td className="px-2 py-1.5">{st ? <Pill s={st.version?.status ?? '측정'} /> : p.no_st ? <span className="text-xs text-gray-400 whitespace-nowrap">설비 공정 · ST 대상 아님</span> : <span className="text-xs text-red-600 font-medium whitespace-nowrap">ST 없음{target ? ` · ${target}` : ''}</span>}</td>
+                      <td className="px-2 py-1.5">{st ? <><Pill s={st.version?.status ?? '측정'} />{st.st_code !== p.proc_code && <div className="text-[11px] text-gray-500 whitespace-nowrap" title="재공 묶음의 대표 재공 ST를 같이 써요">묶음 {st.st_code}</div>}</> : p.no_st ? <span className="text-xs text-gray-400 whitespace-nowrap">설비 공정 · ST 대상 아님</span> : <span className="text-xs text-red-600 font-medium whitespace-nowrap">ST 없음{target ? ` · ${target}` : ''}</span>}</td>
                       <td className="px-2 py-1.5 text-xs text-gray-500">{nrec ? `${nrec}건` : ''}</td>
                       <td className="px-2 py-1.5 text-right">{st
                         ? <button onClick={() => onEdit(st.st_code)} className="text-xs border border-gray-300 rounded px-2 py-0.5">열기</button>
