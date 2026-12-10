@@ -43,28 +43,30 @@ export async function GET(req: NextRequest) {
   } catch (e: any) { return fail(e, '조회 실패') }
 }
 
-// 묶기: { rep: 대표 재공코드, codes: 묶을 재공코드[], name? }
+// 묶기: { rep: 대표 재공코드, codes: 묶을 재공코드[], remove?: 대표 묶음에서 뺄 재공코드[], drop?, name? }
+//  - 대표 묶음의 기존 재공은 그대로 두고 codes 를 더함 (화면에서 체크를 푼 기존 재공만 remove 로 뺌)
 //  - 대표 재공에 공정 ST가 없으면 새로 만듦 (요소작업 '전체 작업' 0초 → 편집 창에서 영상·측정으로 채움)
 //  - 다른 묶음에 있던 코드는 그 묶음에서 빼서 옮김
-//  - 묶을 코드 중 자기 ST(요소작업·편성)가 따로 있는 것은 덮어쓰지 않도록 막음
-// 풀기: { rep, codes: [] } → 대표만 남김
+//  - 묶을 코드 중 자기 ST(요소작업·편성)가 따로 있는 것은 막음. drop: true(화면에서 삭제 확인)면 그 ST를 지우고 묶음
+//    지우는 ST가 다른 재공을 묶고 있던 대표면 그 재공들도 새 대표로 옮김 (= 대표 바꾸기)
 export async function PUT(req: NextRequest) {
   const b = await req.json().catch(() => ({}))
   const rep = String(b.rep ?? '').trim().toUpperCase()
-  const codes: string[] = Array.from(new Set<string>((Array.isArray(b.codes) ? b.codes : []).map((c: unknown) => String(c).trim().toUpperCase()).filter((c: string) => c && c !== rep)))
+  const norm = (v: unknown) => Array.from(new Set<string>((Array.isArray(v) ? v : []).map((c: unknown) => String(c).trim().toUpperCase()).filter((c: string) => c && c !== rep)))
+  const codes = norm(b.codes), remove = norm(b.remove)
   if (!rep) return NextResponse.json({ ok: false, error: '대표 재공을 골라 주세요' }, { status: 400 })
   const client = await pool.connect()
   try {
     await client.query('begin')
-    const ownRows = (await client.query(`select st_code, cardinality(product_codes) as n from st_item where st_code = any ($1::text[])`, [codes])).rows
+    const ownRows = (await client.query(`select st_code, product_codes from st_item where st_code = any ($1::text[])`, [codes])).rows
     const own = ownRows.map(r => r.st_code)
+    let moved = 0
     if (own.length && b.drop === true) {
       // 화면에서 '자기 ST 삭제'를 확인한 경우: 그 재공의 ST(버전·요소작업·편성·AI 분석)를 지우고 묶음에 넣음
-      const heads = ownRows.filter(r => r.n > 0).map(r => r.st_code)
-      if (heads.length) {
-        await client.query('rollback')
-        return NextResponse.json({ ok: false, error: `다른 재공을 묶고 있는 대표 재공이에요: ${heads.join(', ')} — 그 묶음을 먼저 풀거나, 그 재공을 대표로 골라 주세요` }, { status: 409 })
-      }
+      // 그 ST가 묶고 있던 재공들도 새 대표로 옮김 (새 대표 자신은 제외)
+      const members = ownRows.flatMap(r => r.product_codes as string[]).filter(c => c !== rep && !codes.includes(c))
+      moved = members.length
+      codes.push(...members)
       await client.query(`delete from st_item where st_code = any ($1::text[])`, [own])
     } else if (own.length) {
       await client.query('rollback')
@@ -82,10 +84,12 @@ export async function PUT(req: NextRequest) {
     }
     await client.query(
       `update st_item set product_codes = array(select x from unnest(product_codes) x where x <> all ($1::text[])), updated_at = now()
-       where kind = '공정' and st_code <> $2 and product_codes && $1::text[]`, [codes, rep])
-    await client.query(`update st_item set product_codes = $2, updated_at = now() where st_code = $1`, [rep, codes])
+       where kind = '공정' and st_code <> $2 and product_codes && $1::text[]`, [[...codes, rep], rep])
+    await client.query(
+      `update st_item set product_codes = array(select distinct x from unnest(product_codes || $2::text[]) x where x <> all ($3::text[]) order by x), updated_at = now()
+       where st_code = $1`, [rep, codes, remove.filter(c => !codes.includes(c))])
     await client.query('commit')
-    return NextResponse.json({ ok: true, created: !ex })
+    return NextResponse.json({ ok: true, created: !ex, moved })
   } catch (e: any) {
     await client.query('rollback').catch(() => {})
     return fail(e, '저장 실패')

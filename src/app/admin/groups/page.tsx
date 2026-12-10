@@ -70,7 +70,7 @@ function WipTab({ onEdit, onNeed }: { onEdit: (c: string) => void; onNeed: () =>
   }
   return (
     <div className="space-y-3">
-      <p className="text-sm text-gray-500">층·색상·내수/수출만 다르고 같은 작업을 하는 재공(예: [1층]/[2층]/[3층] TILT 4000G)을 대표 재공 하나의 가공 ST로 묶어요. 이름 앞의 [..]·(..)·n층) 과 끝의 ', 색상', 공백·_·- 는 무시하고 같은 이름끼리 모아 보여 줘요. 이름이 다른 유사 형상(예: TILT 4060G 와 4050G 틸트)은 쉼표로 함께 찾고 '한 묶음으로 보기'를 켜서 묶어요.</p>
+      <p className="text-sm text-gray-500">층·색상·내수/수출만 다르고 같은 작업을 하는 재공(예: [1층]/[2층]/[3층] TILT 4000G)을 대표 재공 하나의 가공 ST로 묶어요. 이름 앞의 [..]·(..)·n층) 과 끝의 ', 색상', 공백·_·- 는 무시하고 같은 이름끼리 모아 보여 줘요. 이름이 다른 유사 형상(예: TILT 4060G 와 4050G 틸트)은 쉼표로 함께 찾고 '한 묶음으로 보기'를 켜서 묶어요. 대표를 바꾸려면 지금 대표와 새 대표 재공코드를 쉼표로 찾아, 새 대표를 고르고 지금 대표에 체크해 묶어요(지금 대표의 ST는 삭제되고 묶여 있던 재공은 새 대표로 옮겨요).</p>
       <FilterBar>
         <Field label="재공 이름·코드 (쉼표로 여러 개)"><TextBox value={q} onChange={setQ} onEnter={() => search()} placeholder="예: TILT 4060G, 4050G 틸트" width={300} /></Field>
         <button onClick={() => search()} className="bg-indigo-500 text-white rounded-lg px-4 py-1.5 text-sm">명칭 찾기</button>
@@ -106,10 +106,12 @@ function Candidate({ c, onSaved, onEdit }: { c: { norm: string; items: any[] }; 
     setErr('')
     // 대표가 아닌데 자기 ST가 있는 재공 → 그 ST를 지우고 묶음 (확인 받음)
     const drop = c.items.filter(i => sel.has(i.code) && i.code !== rep && i.st_code === i.code).map(i => i.code)
-    if (drop.length && !confirm(`${drop.join(', ')} 의 자기 ST(요소작업·인원별 편성·버전 이력·AI 분석)를 삭제하고 대표 ${rep} 의 ST로 묶어요.\n삭제한 ST는 되돌릴 수 없어요. 계속할까요?`)) return
-    const r = await api('/api/st/wipgroup', 'PUT', { rep, codes: Array.from(sel), name: c.items.find(i => i.code === rep)?.name, drop: drop.length > 0 })
+    if (drop.length && !confirm(`${drop.join(', ')} 의 자기 ST(요소작업·인원별 편성·버전 이력·AI 분석)를 삭제하고 대표 ${rep} 의 ST로 묶어요.\n그 재공이 다른 재공들을 묶고 있던 대표라면, 그 재공들도 모두 ${rep} 묶음으로 옮겨요.\n삭제한 ST는 되돌릴 수 없어요. 계속할까요?`)) return
+    // 대표 묶음에 이미 있던 재공 중 화면에서 체크를 푼 것만 뺌 (화면에 안 나온 기존 재공은 그대로)
+    const remove = c.items.filter(i => i.st_code === rep && i.code !== rep && !sel.has(i.code)).map(i => i.code)
+    const r = await api('/api/st/wipgroup', 'PUT', { rep, codes: Array.from(sel), remove, name: c.items.find(i => i.code === rep)?.name, drop: drop.length > 0 })
     if (!r.ok) return setErr(r.error)
-    onSaved(`${rep}${r.created ? ' (가공 ST 새로 만듦)' : ''} 에 ${sel.size - (sel.has(rep) ? 1 : 0)}개를 묶었어요${drop.length ? ` · 자기 ST 삭제: ${drop.join(', ')}` : ''}`)
+    onSaved(`${rep}${r.created ? ' (가공 ST 새로 만듦)' : ''} 에 ${sel.size - (sel.has(rep) ? 1 : 0)}개를 묶었어요${drop.length ? ` · 자기 ST 삭제: ${drop.join(', ')}` : ''}${r.moved ? ` · 기존 묶음에서 ${r.moved}개 옮김` : ''}${remove.length ? ` · 뺌: ${remove.join(', ')}` : ''}`)
   }
   return (
     <div className="bg-white rounded-xl shadow-sm p-4">
