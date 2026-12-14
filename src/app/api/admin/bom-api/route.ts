@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
       materials: list.map(m => ({ code: m.code, color: m.color, name: m.name, category: m.cat, quantity: m.qty })) })
   } catch (e: any) {
     await client.query('rollback').catch(() => {})
-    return NextResponse.json({ ok: false, kind: '저장 실패', error: '저장하지 못했어요' }, { status: 500 })
+    return NextResponse.json({ ok: false, kind: '저장 실패', error: '저장하지 못했어요: ' + (e?.message ?? e) }, { status: 500 })
   } finally {
     client.release()
   }
