@@ -1,5 +1,6 @@
 'use client'
 import { useState, useRef } from 'react'
+import BomApi from './BomApi'
 
 function StatusBadge({ s }: { s:string }) {
   const map: Record<string,string> = { idle:'', parsing:'분석 중...', preview:'미리보기', uploading:'업로드 중...', done:'완료', error:'오류' }
@@ -154,6 +155,8 @@ export default function ImportPage() {
           )}
         </div>
       </div>
+
+      <BomApi />
 
       {/* CSV BOM */}
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">
