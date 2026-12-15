@@ -71,6 +71,8 @@ export async function POST(req: NextRequest) {
       materials: list.map(m => ({ code: m.code, color: m.color, name: m.name, category: m.cat, quantity: m.qty })) })
   } catch (e: any) {
     await client.query('rollback').catch(() => {})
+    // 42P10 = 중복 금지 규칙 없음 (예전 DB) → 화면이 DB 준비(st-schema 18번)를 돌리고 다시 시도
+    if (e?.code === '42P10') return NextResponse.json({ ok: false, needsMigration: true, kind: '저장 실패', error: 'BOM 표에 중복 금지 규칙이 없어요' }, { status: 500 })
     return NextResponse.json({ ok: false, kind: '저장 실패', error: '저장하지 못했어요: ' + (e?.message ?? e) }, { status: 500 })
   } finally {
     client.release()

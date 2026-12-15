@@ -36,8 +36,13 @@ export default function BomApi() {
     for (let i = 0; i < out.length; i++) {
       out[i] = { ...out[i], state: 'run', text: '조회 중…' }; setRes([...out])
       const [item_code, color_code] = out[i].key.split('::')
-      const d = await fetch('/api/admin/bom-api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ storeCode: store, item_code, color_code }) })
+      const send = () => fetch('/api/admin/bom-api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ storeCode: store, item_code, color_code }) })
         .then(r => r.json()).catch(() => FAIL)
+      let d = await send()
+      if (d.needsMigration) {   // 예전 DB: 중복 금지 규칙을 넣고(DB 준비) 한 번 더
+        await fetch('/api/st/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null)
+        d = await send()
+      }
       out[i] = !d.ok ? { ...out[i], state: 'err', text: `${d.kind}: ${d.error}${d.requestId ? ` (요청 ID ${d.requestId})` : ''}` }
         : d.empty ? { ...out[i], state: 'empty', text: '결과 없음 — 이 사업장에 BOM이 없어요 (기존 BOM은 그대로)' }
         : { ...out[i], state: 'ok', text: `BOM ${d.rows}줄 → 자재 ${d.saved}개 저장`, mats: d.materials }
