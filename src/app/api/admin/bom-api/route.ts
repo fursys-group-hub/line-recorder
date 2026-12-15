@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
       `delete from bom where item_code = $1 and color_code = $2 and not (material_id = any ($3::uuid[]))`,
       [item, color, saved.rows.map(x => x.material_id)])
     await client.query('commit')
-    return NextResponse.json({ ok: true, rows: r.rows.length, saved: saved.rowCount, removed: removed.rowCount, requestId: r.requestId,
+    return NextResponse.json({ ok: true, rows: r.rows.length, saved: saved.rowCount, removed: removed.rowCount, requestId: r.requestId, name: r.rows.find((x: any) => x.level === 0)?.itemName ?? null,
       materials: list.map(m => ({ code: m.code, color: m.color, name: m.name, category: m.cat, quantity: m.qty })) })
   } catch (e: any) {
     await client.query('rollback').catch(() => {})

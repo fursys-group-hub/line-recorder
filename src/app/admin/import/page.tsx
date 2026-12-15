@@ -1,6 +1,7 @@
 'use client'
 import { useState } from 'react'
 import BomApi from './BomApi'
+import QuickPlan from './QuickPlan'
 
 function StatusBadge({ s }: { s:string }) {
   const map: Record<string,string> = { idle:'', parsing:'분석 중...', preview:'미리보기', uploading:'업로드 중...', done:'완료', error:'오류' }
@@ -110,6 +111,7 @@ export default function ImportPage() {
         </div>
       </div>
 
+      <QuickPlan />
       <BomApi auto={auto} />
     </div>
   )
