@@ -44,6 +44,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, inserted: records.length })
   } catch (e: any) {
+    // 예전 DB: 42P10 = 중복 금지 규칙 없음, 23502(id) = 기본값 없음 → 화면이 DB 준비(st-schema 20번)를 돌리고 다시 시도
+    if (e?.code === '42P10' || (e?.code === '23502' && e?.column === 'id'))
+      return NextResponse.json({ ok: false, needsMigration: true, error: '계획 표 설정(기본값·중복 금지)이 빠져 있어요' }, { status: 500 })
     return NextResponse.json({ ok: false, error: '저장 실패: ' + (e?.message ?? e) }, { status: 500 })
   }
 }

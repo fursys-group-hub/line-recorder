@@ -224,4 +224,24 @@ alter table bom alter column id set default gen_random_uuid();
 alter table bom alter column quantity set default 1;
 alter table bom alter column is_active set default true;
 alter table bom alter column created_at set default now();
+
+-- 20) 계획 표 기본값·중복 금지 규칙. 운영 DB에는 빠져 있어 계획 직접 입력 저장이 id null 로 실패했음 (supabase_schema_v3 와 같게)
+--     규칙이 없을 때만: 같은 계획(단품·색상·계획일·Lot)은 먼저 생긴 것 하나로 합치고(기록은 남긴 계획으로 옮김) 규칙 추가
+alter table production_plans alter column id set default gen_random_uuid();
+alter table production_plans alter column status set default 'active';
+alter table production_plans alter column created_at set default now();
+alter table production_plans alter column updated_at set default now();
+do $$
+begin
+  if not exists (select 1 from pg_index i where i.indrelid = 'production_plans'::regclass and i.indisunique and i.indnatts = 4
+    and (select array_agg(a.attname::text order by a.attname) from pg_attribute a where a.attrelid = i.indrelid and a.attnum = any (i.indkey))
+        = array['color_code', 'item_code', 'lot_number', 'pack_plan_date']) then
+    create temp table plan_keep on commit drop as
+      select id, first_value(id) over (partition by item_code, color_code, pack_plan_date, lot_number order by created_at nulls last, id) as keep
+      from production_plans where pack_plan_date is not null and lot_number is not null;
+    update line_records r set plan_id = k.keep from plan_keep k where r.plan_id = k.id and k.id <> k.keep;
+    delete from production_plans p using plan_keep k where p.id = k.id and k.id <> k.keep;
+    create unique index production_plans_plan_uq on production_plans (item_code, color_code, pack_plan_date, lot_number);
+  end if;
+end $$;
 `

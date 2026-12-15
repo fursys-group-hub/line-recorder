@@ -101,7 +101,9 @@ export default function QuickPlan() {
 
   async function register() {
     setBusy(true)
-    const d = await post('/api/admin/import-plans', rows.map(r => ({ ...r, lot_number: '직접입력' })))
+    const body = rows.map(r => ({ ...r, lot_number: '직접입력' }))
+    let d = await post('/api/admin/import-plans', body)
+    if (d.needsMigration) { await post('/api/st/setup', {}); d = await post('/api/admin/import-plans', body) }   // 예전 DB: 계획 표 설정을 넣고 한 번 더
     setBusy(false)
     if (d.ok) { setDone(`✓ 계획 ${rows.length}건 등록 (조립 ${rows.filter(r => r.kind === '조립').length} · 가공 ${rows.filter(r => r.kind === '가공').length}) — 이미 같은 날 직접 넣은 계획은 건너뜀`); setRows([]) }
     else setDone(`✗ ${d.error}`)

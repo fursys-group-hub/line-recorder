@@ -48,8 +48,9 @@ export default function ImportPage() {
 
   async function uploadPlans() {
     setPlanStatus('uploading')
-    const res=await fetch('/api/admin/import-plans',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(planRows)})
-    const data=await res.json()
+    const send=()=>fetch('/api/admin/import-plans',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(planRows)}).then(r=>r.json())
+    let data=await send()
+    if(data.needsMigration){ await fetch('/api/st/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>null); data=await send() }   // 예전 DB: 계획 표 설정을 넣고 한 번 더
     if(data.ok){
       setPlanStatus('done'); setPlanMsg(`${data.inserted}건 등록 완료`)
       // 조립 계획이면 그 단품들의 BOM을 이어서 가져옴 (아래 BOM 가져오기 칸이 BOM 없는 것만 골라 실행)
