@@ -129,7 +129,7 @@ export default function QuickPlan() {
       <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-3">
         <div className="w-8 h-8 bg-amber-100 rounded-lg flex items-center justify-center text-amber-700 text-xs font-bold">입력</div>
         <div className="flex-1"><h2 className="text-sm font-medium text-gray-900">계획 직접 입력 — BOM을 풀어 조립·가공 계획 만들기</h2>
-          <p className="text-xs text-gray-400 mt-0.5">단품을 넣으면 ERP BOM의 1레벨 재공품까지 가공 계획으로 만들어, 현장 화면에서 조립·가공 모두 불량 기록을 할 수 있어요.</p></div>
+          <p className="text-xs text-gray-400 mt-0.5">단품을 넣으면 ERP BOM의 1레벨 재공품까지 가공 계획으로 만들어, 현장 화면에서 조립·가공 모두 이슈 기록을 할 수 있어요.</p></div>
       </div>
       <div className="p-5 space-y-3">
         <label className="text-xs text-gray-600 block">사업장

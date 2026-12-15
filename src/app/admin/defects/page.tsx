@@ -46,7 +46,7 @@ function DefectCard({ rec, onSaved }: { rec:any; onSaved:(u:any)=>void }) {
     <div className="bg-white rounded-xl shadow-sm overflow-hidden flex flex-col lg:flex-row">
       <div className="flex-1 p-5 border-b lg:border-b-0 lg:border-r border-gray-100">
         <div className="flex items-center gap-2 mb-2 flex-wrap">
-          <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-amber-100 text-amber-800">불량기록</span>
+          <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${rec.issue_kind==='개선 요청'?'bg-blue-100 text-blue-800':'bg-red-100 text-red-800'}`}>{rec.issue_kind==='개선 요청'?'개선 요청':'불량'}</span>
           <span className="text-sm font-medium text-gray-800">{rec.production_line ?? '-'}</span>
           <span className="text-xs text-gray-400">{fmtTime(rec.recorded_at)}</span>
           {meta && <span className={`ml-auto text-xs px-2 py-0.5 rounded-full font-medium border ${meta.cls}`}>{meta.key}{rec.review_status==='종결' && rec.review_closed_at ? ` · ${fmtTime(rec.review_closed_at)}` : ''}</span>}
@@ -58,7 +58,7 @@ function DefectCard({ rec, onSaved }: { rec:any; onSaved:(u:any)=>void }) {
           {rec.defect_qty!=null && <span className="text-gray-500">불량수량 <b className="text-red-600">{rec.defect_qty}</b></span>}
           {rec.defect_types && <span className="text-gray-500">유형 <b className="text-red-600">{rec.defect_types}</b></span>}
         </div>
-        {rec.defect_materials && <div className="text-sm text-orange-600 mt-1">불량자재: {rec.defect_materials}</div>}
+        {rec.defect_materials && <div className="text-sm text-orange-600 mt-1">{rec.issue_kind==='개선 요청'?'관련 자재':'불량자재'}: {rec.defect_materials}</div>}
         {rec.memo && <div className="text-sm text-gray-500 mt-2 bg-gray-50 rounded-lg px-3 py-2 whitespace-pre-wrap">{rec.memo}</div>}
 
         {photos.length>0 && (
@@ -117,6 +117,7 @@ export default function DefectsPage() {
   const [filterLine, setFilterLine] = useState('')
   const [q, setQ] = useState('')
   const [filterStatus, setFilterStatus] = useState('미해결')
+  const [filterKind, setFilterKind] = useState('')   // '' 전체 / 불량 / 개선 요청 (issue_kind 비어 있으면 불량)
 
   useEffect(()=>{ load() },[dateFrom,dateTo])
 
@@ -134,6 +135,7 @@ export default function DefectsPage() {
   const allLines = Array.from(new Set(records.map(r=>r.production_line).filter(Boolean))).sort()
   const filtered = records.filter(r=>{
     if(filterLine && r.production_line!==filterLine) return false
+    if(filterKind && (r.issue_kind==='개선 요청'?'개선 요청':'불량')!==filterKind) return false
     const Q=q.trim().toUpperCase()
     if(Q && !`${r.item_code??''} ${r.item_name??''} ${r.defect_types??''} ${r.defect_materials??''}`.toUpperCase().includes(Q)) return false
     if(filterStatus==='ALL') return true
@@ -154,7 +156,7 @@ export default function DefectsPage() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-gray-500">현장 불량 기록을 제품기술팀이 검토해 상태·개선 일정·조치 내용을 남겨요. 종결하면 슬랙에 조치 완료 알림이 가요.</p>
+        <p className="text-sm text-gray-500">현장 이슈 기록(불량·개선 요청)을 제품기술팀이 검토해 상태·개선 일정·조치 내용을 남겨요. 종결하면 슬랙에 조치 완료 알림이 가요.</p>
         <span className="text-sm text-gray-400 whitespace-nowrap">{loading?'불러오는 중…':`총 ${filtered.length}건`}</span>
       </div>
 
@@ -162,7 +164,8 @@ export default function DefectsPage() {
         <Field label="시작일"><input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-indigo-500" /></Field>
         <Field label="종료일"><input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-indigo-500" /></Field>
         <Field label="라인"><SearchSelect value={filterLine} onChange={setFilterLine} options={optsOf(allLines, lineGroup)} /></Field>
-        <Field label="품목코드 · 부품명 · 불량"><TextBox value={q} onChange={setQ} placeholder="예: CH6600, 오염" width={200} /></Field>
+        <Field label="구분"><select value={filterKind} onChange={e=>setFilterKind(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-indigo-500"><option value="">전체</option><option>불량</option><option>개선 요청</option></select></Field>
+        <Field label="품목코드 · 부품명 · 유형"><TextBox value={q} onChange={setQ} placeholder="예: CH6600, 오염" width={200} /></Field>
         <div className="flex gap-1.5 ml-auto">
           {(['ALL','미해결','진행','종결','보류','미지정'] as const).map(s=>(
             <button key={s} onClick={()=>setFilterStatus(s)}
@@ -176,7 +179,7 @@ export default function DefectsPage() {
       {loading ? (
         <div className="py-20 text-center text-gray-400 text-sm">불러오는 중…</div>
       ) : filtered.length===0 ? (
-        <div className="py-20 text-center text-gray-400 text-sm">해당 조건의 불량 기록이 없습니다</div>
+        <div className="py-20 text-center text-gray-400 text-sm">해당 조건의 이슈 기록이 없습니다</div>
       ) : (
         <div className="space-y-3">
           {filtered.map(r=> <DefectCard key={r.id} rec={r} onSaved={handleSaved} />)}

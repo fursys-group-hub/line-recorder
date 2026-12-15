@@ -17,9 +17,8 @@ const MENU: { group: string; icon: string; items: Item[] }[] = [
   { group: '신제품', icon: 'box', items: [
     { href: '/admin/plans', label: '시양산 투입 계획' },
     { href: '/admin/import', label: '계획·BOM 올리기' },
-    { href: '/field', label: '불량 기록 (현장 화면)', ext: true },
-    { href: '/admin/records', label: '점검 기록' },
-    { href: '/admin/defects', label: '불량 처리 추적' },
+    { href: '/field', label: '이슈 발생 기록 (현장 화면)', ext: true },
+    { href: '/admin/defects', label: '이슈 처리 추적' },
   ] },
   { group: '기준정보', icon: 'db', items: [
     { href: '/admin/data', label: '데이터 올리기' },

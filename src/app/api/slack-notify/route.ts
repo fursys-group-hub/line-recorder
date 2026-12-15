@@ -32,11 +32,12 @@ export async function POST(req: NextRequest) {
 
   // 모드별 헤더
   const suffix = edited ? '수정되었습니다 ✏️' : '등록되었습니다'
+  const kind = record?.issue_kind === '개선 요청' ? '개선 요청' : '불량'   // 비어 있으면 예전 기록 = 불량
   const header = closed
-    ? `✅ *불량 개선 조치가 완료되었습니다 (종결)*`
+    ? `✅ *${kind} 조치가 완료되었습니다 (종결)*`
     : mode === 'lot'
     ? `📋 *로트 마감 기록이 ${suffix}*`
-    : `⚡ *빠른 불량 기록이 ${suffix}*`
+    : `⚡ *${kind} 이슈 기록이 ${suffix}*`
 
   // ST(초) → "X분 Y초" 포맷
   const stSeconds = record.st_seconds
@@ -133,7 +134,7 @@ export async function POST(req: NextRequest) {
     ? { type: 'image', image_url: firstPhoto, alt_text: '불량 현장 사진' }
     : null
 
-  const fallbackText = closed ? '✅ 불량 개선 조치 완료' : mode === 'lot' ? '📋 로트 마감 기록 등록' : '⚡ 빠른 불량 기록 등록'
+  const fallbackText = closed ? `✅ ${kind} 조치 완료` : mode === 'lot' ? '📋 로트 마감 기록 등록' : `⚡ ${kind} 이슈 기록 등록`
   const webhook = process.env.SLACK_WEBHOOK_URL
 
   if (!webhook) {

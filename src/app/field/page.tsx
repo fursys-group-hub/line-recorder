@@ -95,6 +95,8 @@ function RecordForm() {
   // 신제품은 불량만 기록 (2026-11-27): ST는 영상 + AI 분석으로 관리자 화면에서, 로트 마감·스톱워치 없음
   const mode: Mode='quick'
   const [plans,setPlans]=useState<Plan[]>([]); const [selPlan,setSelPlan]=useState<Plan|null>(null)
+  const [kind,setKind]=useState<'불량'|'개선 요청'>('불량')   // 이슈 구분 (2026-12-15)
+  const isDefect=kind==='불량'
   const [defectQty,setDefectQty]=useState(0)
   const [defects,setDefects]=useState<string[]>([]); const [materials,setMaterials]=useState<Material[]>([])
   const [selMats,setSelMats]=useState<string[]>([])
@@ -154,19 +156,20 @@ function RecordForm() {
       alert('선택한 계획이 현재 목록에 없습니다. 제품을 다시 선택해주세요.'); return
     }
     setSubmitting(true)
-    const res=await fetch('/api/record',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({ mode, plan_id:selPlan.id, item_code:selPlan.item_code, color_code:selPlan.color_code,
+    const send=()=>fetch('/api/record',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ mode, issue_kind:kind, plan_id:selPlan.id, item_code:selPlan.item_code, color_code:selPlan.color_code,
         item_name:selPlan.item_name, production_line:selPlan.production_line, shift:selPlan.shift,
         input_qty:null, good_qty:null,
-        defect_qty:defectQty||null, defect_types:defects, defect_materials:selMats,
+        defect_qty:isDefect?(defectQty||null):null, defect_types:defects, defect_materials:selMats,
         st_seconds:null, photo_urls:photos.map(p=>p.path),
         video_url:videos.some(v=>v.url.trim())?JSON.stringify(videos.filter(v=>v.url.trim())):null,
-        memo:memo||null})})
-    const data=await res.json()
+        memo:memo||null})}).then(r=>r.json()).catch(()=>({ok:false}))
+    let data=await send()
+    if(data.needsMigration){ await fetch('/api/st/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>null); data=await send() }   // 예전 DB: 이슈 구분 칸을 넣고 한 번 더
     if(data.ok){
-      const q=new URLSearchParams({ mode, item_code:selPlan.item_code, color_code:selPlan.color_code,
+      const q=new URLSearchParams({ mode, kind, item_code:selPlan.item_code, color_code:selPlan.color_code,
         item_name:selPlan.item_name, line:selPlan.production_line,
-        defect:String(defectQty), defects:defects.join(','), photos:String(photos.length) })
+        defect:isDefect?String(defectQty):'', defects:defects.join(','), photos:String(photos.length) })
       router.push('/done?'+q.toString())
     } else { alert('저장 실패. 다시 시도해주세요.') }
     setSubmitting(false)
@@ -283,22 +286,28 @@ function RecordForm() {
       </Section>
 
       {(
-        <Section title="② 불량 유형" accent={defects.length>0?'border-red-400':''}>
+        <Section title="② 이슈 구분 · 유형" accent={defects.length>0?(isDefect?'border-red-400':'border-blue-400'):''}>
+          <div className="grid grid-cols-2 gap-2 mb-3">
+            {(['불량','개선 요청'] as const).map(k=>(
+              <button key={k} onClick={()=>setKind(k)}
+                className={`py-3 rounded-xl border-2 text-base font-semibold transition-all ${kind===k?(k==='불량'?'border-red-500 bg-red-50 text-red-700':'border-blue-500 bg-blue-50 text-blue-700'):'border-gray-200 bg-white text-gray-500'}`}>{k}</button>
+            ))}
+          </div>
           <div className="grid grid-cols-4 gap-2 mb-4">
             {DEFECT_TYPES.map(d=>(
               <button key={d.key} onClick={()=>toggleDefect(d.key)}
-                className={`py-3 px-1 rounded-xl border-2 text-center text-sm font-medium transition-all ${defects.includes(d.key)?'border-red-500 bg-red-50 text-red-700':'border-gray-200 bg-white text-gray-600'}`}>
-                <div>{d.key}</div><div className={`text-xs mt-0.5 ${defects.includes(d.key)?'text-red-400':'text-gray-400'}`}>{d.desc}</div>
+                className={`py-3 px-1 rounded-xl border-2 text-center text-sm font-medium transition-all ${defects.includes(d.key)?(isDefect?'border-red-500 bg-red-50 text-red-700':'border-blue-500 bg-blue-50 text-blue-700'):'border-gray-200 bg-white text-gray-600'}`}>
+                <div>{d.key}</div><div className={`text-xs mt-0.5 ${defects.includes(d.key)?(isDefect?'text-red-400':'text-blue-400'):'text-gray-400'}`}>{d.desc}</div>
               </button>
             ))}
           </div>
-          <div className="mb-3">
+          {isDefect&&<div className="mb-3">
             <Counter label="불량 수량" value={defectQty} onChange={setDefectQty} min={0} hl="border-red-300 focus:border-red-500" />
-          </div>
+          </div>}
           {defects.length>0&&materials.length>0&&(
             <div className="pt-3 border-t border-gray-100">
               <div className="flex items-center justify-between mb-2">
-                <p className="text-xs font-semibold text-orange-500 uppercase tracking-widest">불량 자재</p>
+                <p className="text-xs font-semibold text-orange-500 uppercase tracking-widest">{isDefect?'불량 자재':'관련 자재'}</p>
                 {selMats.length>0&&<span className="text-xs bg-orange-100 text-orange-700 px-2 py-0.5 rounded font-medium">{selMats.length}개 선택</span>}
               </div>
               <div className="h-52 overflow-y-auto border-2 border-orange-200 rounded-xl bg-white">
@@ -322,7 +331,7 @@ function RecordForm() {
         </Section>
       )}
 
-      <Section title="③ 불량 사진 (선택)">
+      <Section title="③ 현장 사진 (선택)">
         <PhotoUpload photos={photos} onPhotos={setPhotos} />
       </Section>
 
@@ -371,7 +380,8 @@ function RecordForm() {
         {selPlan&&(
           <div className="bg-gray-50 rounded-xl p-3 mb-3 text-xs text-gray-600 flex flex-wrap gap-x-4 gap-y-1">
             <span>📦 {selPlan.item_code}/{selPlan.color_code}</span>
-            {defectQty>0&&<span>불량 {defectQty}개</span>}
+            <span className={isDefect?'text-red-600':'text-blue-600'}>{kind}</span>
+            {isDefect&&defectQty>0&&<span>불량 {defectQty}개</span>}
             {defects.length>0&&<span>⚠ {defects.join('·')}</span>}
             {photos.length>0&&<span>📷 {photos.length}장</span>}
           </div>

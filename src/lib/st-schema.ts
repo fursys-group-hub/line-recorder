@@ -244,4 +244,7 @@ begin
     create unique index production_plans_plan_uq on production_plans (item_code, color_code, pack_plan_date, lot_number);
   end if;
 end $$;
+
+-- 21) 현장 이슈 구분: '불량' / '개선 요청' (비어 있으면 예전 기록 = 불량)
+alter table line_records add column if not exists issue_kind text;
 `

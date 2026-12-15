@@ -8,7 +8,8 @@ function DoneContent() {
   const good=params.get('good')??'0'; const input=params.get('input')??'0'
   const defect=params.get('defect')??'0'; const defects=params.get('defects')??''
   const yld=params.get('yield')??'0'; const st=params.get('st')??'0'; const photoCount=parseInt(params.get('photos')??'0')
-  const modeLabel=mode==='quick'?'빠른 불량 기록':'로트 마감'
+  const kind=params.get('kind')??'불량'
+  const modeLabel=mode==='quick'?`이슈 기록 · ${kind}`:'로트 마감'
   const yieldNum=parseFloat(yld); const yieldColor=yieldNum>=95?'#166534':yieldNum>=85?'#d97706':'#dc2626'
   const stNum=parseInt(st)
   const rows=[
@@ -18,7 +19,9 @@ function DoneContent() {
       { label:'투입', value:`${input}개` },{ label:'양품', value:`${good}개` },
       { label:'수율', value:`${yld}%`, color:yieldColor },
     ]:[]),
-    { label:'불량', value:`${defect}개${defects?` (${defects})`:''}`, color:parseInt(defect)>0?'#dc2626':undefined },
+    kind==='개선 요청'
+      ? { label:'유형', value:defects }
+      : { label:'불량', value:`${defect}개${defects?` (${defects})`:''}`, color:parseInt(defect)>0?'#dc2626':undefined },
     ...(stNum>0?[{ label:'ST', value:`${stNum}초 (${Math.floor(stNum/60)}분 ${stNum%60}초)` }]:[]),
     ...(photoCount>0?[{ label:'사진', value:`${photoCount}장 첨부`, color:'#166534' }]:[]),
   ].filter(r=>r.value&&r.value!=='null개')

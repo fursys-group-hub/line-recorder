@@ -12,8 +12,8 @@ export async function POST(req: NextRequest) {
       `INSERT INTO line_records
         (mode, plan_id, item_code, color_code, item_name, production_line, worker, shift,
          input_qty, good_qty, defect_qty, yield_pct, defect_types, defect_materials,
-         st_seconds, photo_urls, video_url, memo)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+         st_seconds, photo_urls, video_url, memo, issue_kind)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
        RETURNING id`,
       [
         body.mode,
@@ -34,11 +34,14 @@ export async function POST(req: NextRequest) {
         photoUrls.length ? photoUrls.join(',') : null,
         body.video_url ?? null,
         body.memo ?? null,
+        body.issue_kind === '개선 요청' ? '개선 요청' : '불량',
       ],
     )
 
     return NextResponse.json({ ok: true, id: rows[0].id })
-  } catch (e) {
+  } catch (e: any) {
+    // 예전 DB: issue_kind 칸 없음(42703) → 화면이 DB 준비(st-schema 21번) 후 다시 저장
+    if (e?.code === '42703' && String(e?.message).includes('issue_kind')) return NextResponse.json({ ok: false, needsMigration: true, error: '이슈 구분 칸이 없어요' }, { status: 500 })
     return NextResponse.json({ ok: false, error: '저장 실패' }, { status: 500 })
   }
 }
