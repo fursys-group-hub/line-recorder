@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 
 // 계획 직접 입력: 단품코드·색상·생산일자·수량 → ERP BOM을 풀어 조립 계획 + 1레벨 재공품의 가공 계획을 만들고 등록
 // (재공 BOM도 같이 받아 두어 현장 화면에서 가공 계획을 골라도 불량 자재가 나옴)
-type Row = { kind: '조립' | '가공'; item_code: string; color_code: string; item_name: string; production_line: string; pack_plan_date: string; plan_qty: number }
+type Row = { kind: '조립' | '가공'; item_code: string; color_code: string; item_name: string; production_line: string; pack_plan_date: string; plan_qty: number; lead?: string }
 const FAIL = { ok: false, kind: '연결 실패', error: '서버에 닿지 못했어요' }
 const post = (url: string, body: any) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => FAIL)
 
@@ -14,6 +14,13 @@ function toDate(s: string) {
   m = s.match(/^(\d{1,2})[-./](\d{1,2})$/)
   if (m) return `${y}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`
   return ''
+}
+
+// 근무일(토·일 제외) n일 앞의 날짜. 휴일은 모름 → 표에서 직접 고침
+function workdaysBefore(ymd: string, n: number) {
+  const d = new Date(`${ymd}T00:00:00`)
+  while (n > 0) { d.setDate(d.getDate() - 1); if (d.getDay() !== 0 && d.getDay() !== 6) n-- }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 export default function QuickPlan() {
@@ -77,10 +84,13 @@ export default function QuickPlan() {
       say(!d.ok ? `✗ 재공 ${c} / ${col} — ${d.kind}: ${d.error}` : d.empty ? `△ 재공 ${c} / ${col} — ERP에 BOM 없음 (계획은 만들어요)` : `✓ 재공 ${c} / ${col} — 자재 ${d.saved}개`)
     }
     // 3) 라인 찾기 (조립라인 = 가공비 '라인]', 가공 = 월 가공실적 설비)
-    const ln = await post('/api/admin/plan-lines', { items: Array.from(items.keys()).map(k => ({ code: k.split('::')[0], color: k.split('::')[1] })), wips: wipKeys.map(k => k.split('::')[0]) })
+    const ln = await post('/api/admin/plan-lines', { storeCode: store, items: Array.from(items.keys()).map(k => ({ code: k.split('::')[0], color: k.split('::')[1] })), wips: wipKeys.map(k => ({ code: k.split('::')[0], color: k.split('::')[1] })) })
     if (!ln.ok) say(`✗ 라인 찾기 — ${ln.error} (라인은 표에서 직접 넣어 주세요)`)
     const lineOf = new Map<string, any>((ln.lines ?? []).map((x: any) => [`${x.code}::${x.color}`, x]))
     const equipOf = new Map<string, string>((ln.equips ?? []).map((x: any) => [x.code, x.line]))
+    // 가공 날짜 = 조립일에서 재공 공정 리드타임 합(시간) ÷ 8시간(1근무일), 올림만큼 근무일 앞
+    const leadOf = new Map<string, any>((ln.leads ?? []).map((x: any) => [`${x.code}::${x.color}`, x]))
+    for (const x of ln.leads ?? []) if (x.hours == null) say(`△ 재공 ${x.code} / ${x.color} 리드타임 — ${x.error ?? '없음'} (가공 날짜를 조립일로 둠, 표에서 고쳐 주세요)`)
     // 4) 계획 줄 만들기 — 같은 날 같은 재공은 수량을 합침
     const plan = new Map<string, Row>()
     for (const g of good) {
@@ -90,9 +100,12 @@ export default function QuickPlan() {
       plan.set(`${g.code}::${g.color}::${g.date}`, { kind: '조립', item_code: g.code, color_code: g.color, item_name: it.name || l?.name || '', production_line: l?.line ?? '', pack_plan_date: g.date,
         plan_qty: (plan.get(`${g.code}::${g.color}::${g.date}`)?.plan_qty ?? 0) + g.qty })
       for (const w of it.wips) {
-        const k = `${w.code}::${w.color}::${g.date}`
-        plan.set(k, { kind: '가공', item_code: w.code, color_code: w.color, item_name: w.name, production_line: equipOf.get(w.code) ?? '', pack_plan_date: g.date,
-          plan_qty: (plan.get(k)?.plan_qty ?? 0) + g.qty * w.qty })
+        const h = leadOf.get(`${w.code}::${w.color}`)?.hours as number | null | undefined
+        const days = h ? Math.ceil(h / 8) : 0
+        const date = days ? workdaysBefore(g.date, days) : g.date
+        const k = `${w.code}::${w.color}::${date}`
+        plan.set(k, { kind: '가공', item_code: w.code, color_code: w.color, item_name: w.name, production_line: equipOf.get(w.code) ?? '', pack_plan_date: date,
+          plan_qty: (plan.get(k)?.plan_qty ?? 0) + g.qty * w.qty, lead: h == null ? '리드타임 없음' : `${h}h → ${days}일 전` })
       }
     }
     setRows(Array.from(plan.values()))
@@ -101,7 +114,7 @@ export default function QuickPlan() {
 
   async function register() {
     setBusy(true)
-    const body = rows.map(r => ({ ...r, lot_number: '직접입력' }))
+    const body = rows.map(({ lead, ...r }) => ({ ...r, lot_number: '직접입력' }))
     let d = await post('/api/admin/import-plans', body)
     if (d.needsMigration) { await post('/api/st/setup', {}); d = await post('/api/admin/import-plans', body) }   // 예전 DB: 계획 표 설정을 넣고 한 번 더
     setBusy(false)
@@ -109,7 +122,7 @@ export default function QuickPlan() {
     else setDone(`✗ ${d.error}`)
   }
 
-  const edit = (i: number, line: string) => setRows(rows.map((r, j) => j === i ? { ...r, production_line: line } : r))
+  const edit = (i: number, f: Partial<Row>) => setRows(rows.map((r, j) => j === i ? { ...r, ...f } : r))
 
   return (
     <div className="bg-white rounded-xl shadow-sm overflow-hidden">
@@ -133,13 +146,13 @@ export default function QuickPlan() {
           <div>
             <div className="overflow-x-auto border border-gray-200 rounded-lg mb-2">
               <table className="text-xs w-full">
-                <thead className="bg-gray-50 border-b border-gray-200"><tr>{['구분', '코드', '색상', '명칭', '생산라인(설비)', '생산일자', '수량'].map(h => <th key={h} className="px-3 py-2 text-left text-gray-500 font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+                <thead className="bg-gray-50 border-b border-gray-200"><tr>{['구분', '코드', '색상', '명칭', '생산라인(설비)', '생산일자 (가공 = 리드타임만큼 앞)', '수량'].map(h => <th key={h} className="px-3 py-2 text-left text-gray-500 font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
                 <tbody>{rows.map((r, i) => (
                   <tr key={i} className="border-t border-gray-100">
                     <td className={`px-3 py-1.5 ${r.kind === '가공' ? 'text-orange-700' : 'text-green-700'}`}>{r.kind}</td>
                     <td className="px-3 py-1.5 font-mono">{r.item_code}</td><td className="px-3 py-1.5">{r.color_code}</td><td className="px-3 py-1.5">{r.item_name}</td>
-                    <td className="px-3 py-1.5"><input value={r.production_line} onChange={e => edit(i, e.target.value)} placeholder="라인 못 찾음 — 넣어 주세요" className={`border rounded px-1 py-0.5 w-48 ${r.production_line ? '' : 'border-amber-400'}`} /></td>
-                    <td className="px-3 py-1.5">{r.pack_plan_date}</td><td className="px-3 py-1.5 tabular-nums">{r.plan_qty}</td>
+                    <td className="px-3 py-1.5"><input value={r.production_line} onChange={e => edit(i, { production_line: e.target.value })} placeholder="라인 못 찾음 — 넣어 주세요" className={`border rounded px-1 py-0.5 w-48 ${r.production_line ? '' : 'border-amber-400'}`} /></td>
+                    <td className="px-3 py-1.5 whitespace-nowrap"><input type="date" value={r.pack_plan_date} onChange={e => edit(i, { pack_plan_date: e.target.value })} className="border rounded px-1 py-0.5" />{r.lead && <span className={`ml-1 ${r.lead === '리드타임 없음' ? 'text-amber-700' : 'text-gray-400'}`}>{r.lead}</span>}</td><td className="px-3 py-1.5 tabular-nums">{r.plan_qty}</td>
                   </tr>))}</tbody>
               </table>
             </div>
