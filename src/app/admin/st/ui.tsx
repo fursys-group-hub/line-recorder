@@ -538,7 +538,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
   }
   return (
     <div className="space-y-3">
-      <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 인원별 편성안은 초안으로 돌아가 다시 확정해요.</p>
+      <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 확정했던 인원별 편성은 '요소작업 바뀜 — 다시 확정'으로 표시돼요 (오늘 현황에도 떠요).</p>
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '측정값 (누르면 제외)', '정미(초)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
@@ -619,10 +619,12 @@ function Settings({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
 export function Manage({ ver, onEdit, onChanged }: { ver: number; onEdit: (c: string) => void; onChanged: () => void }) {
   const [open, setOpen] = useState<'' | 'list'>('')
   const [items, setItems] = useState<any[]>([])
-  const [kind, setKind] = useState(''); const [line, setLine] = useState(''); const [stat, setStat] = useState(''); const [q, setQ] = useState('')
+  const [kind, setKind] = useState(''); const [line, setLine] = useState(''); const [stat, setStat] = useState(''); const [fix, setFix] = useState(''); const [q, setQ] = useState('')
+  // 편성 확정 상태: 최신 버전에 확정 편성이 있으면 '확정', 확정했지만 요소작업이 바뀌었으면 '다시 확정', 그 밖은 '미확정'
+  const fixOf = (it: any) => it.balances.some((b: any) => b.status === '확정' && !b.stale) ? '확정' : it.balances.some((b: any) => b.status === '확정') ? '다시 확정' : '미확정'
   useEffect(() => { if (open === 'list') api('/api/st').then(r => setItems(r.items ?? [])) }, [open, ver])
   const Q = q.trim().toUpperCase()
-  const list = items.filter(it => (!kind || (it.kind === '공정' ? '공정' : '조립') === kind) && (!line || it.line === line) && (!stat || (it.status ?? '') === stat)
+  const list = items.filter(it => (!kind || (it.kind === '공정' ? '공정' : '조립') === kind) && (!line || it.line === line) && (!stat || (it.status ?? '') === stat) && (!fix || fixOf(it) === fix)
     && (!Q || it.st_code.toUpperCase().includes(Q) || (it.name ?? '').toUpperCase().includes(Q) || it.product_codes.some((c: string) => c.includes(Q))))
   return (
     <div className="bg-white rounded-xl p-5 shadow-sm">
@@ -635,12 +637,13 @@ export function Manage({ ver, onEdit, onChanged }: { ver: number; onEdit: (c: st
           <div className="flex flex-wrap gap-x-3 gap-y-2 items-end">
             <Field label="구분"><SearchSelect value={kind} onChange={setKind} width={120} options={[{ value: '조립' }, { value: '공정' }]} /></Field>
             <Field label="라인 · 설비"><SearchSelect value={line} onChange={setLine} options={optsOf(items.map(i => i.line), lineGroup)} /></Field>
-            <Field label="상태"><SearchSelect value={stat} onChange={setStat} width={130} options={optsOf(items.map(i => i.status))} /></Field>
+            <Field label="편성 확정"><SearchSelect value={fix} onChange={setFix} width={130} options={[{ value: '확정' }, { value: '다시 확정' }, { value: '미확정' }]} /></Field>
+            <Field label="ST 버전 상태"><SearchSelect value={stat} onChange={setStat} width={130} options={optsOf(items.map(i => i.status))} /></Field>
             <Field label="ST 코드 · 이름 · 단품코드"><TextBox value={q} onChange={setQ} placeholder="예: T80, CH6600" width={220} /></Field>
-            <span className="ml-auto text-sm text-gray-500 self-center">{list.length}개</span>
+            <span className="ml-auto text-sm text-gray-500 self-center">{list.length}개 · <span className="text-green-700">확정 {list.filter(i => fixOf(i) === '확정').length}</span> · <span className="text-amber-700">다시 확정 {list.filter(i => fixOf(i) === '다시 확정').length}</span> · 미확정 {list.filter(i => fixOf(i) === '미확정').length}</span>
           </div>
           <table className="w-full text-sm">
-            <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['구분', 'ST 코드', '이름', '라인', '상태', '요소', '정미 W(초)', '인원별 편성', '묶인 단품', '기록'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+            <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['구분', 'ST 코드', '이름', '라인', '편성 확정', 'ST 버전', '요소', '정미 W(초)', '인원별 편성 (C/T초)', '묶인 단품', '기록'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
             <tbody>
               {list.map(it => (
                 <tr key={it.st_code} onClick={() => onEdit(it.st_code)} className="border-t border-gray-100 cursor-pointer hover:bg-blue-50">
@@ -648,10 +651,11 @@ export function Manage({ ver, onEdit, onChanged }: { ver: number; onEdit: (c: st
                   <td className="px-2 py-1.5 font-mono text-xs">{it.st_code}</td>
                   <td className="px-2 py-1.5">{it.name}</td>
                   <td className="px-2 py-1.5 text-xs">{it.line}</td>
+                  <td className="px-2 py-1.5 whitespace-nowrap">{(() => { const f = fixOf(it); return <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${f === '확정' ? 'bg-green-600 text-white' : f === '다시 확정' ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-gray-100 text-gray-500'}`}>{f === '확정' ? '✓ 확정' : f === '다시 확정' ? '⚠ 다시 확정' : '미확정'}</span> })()}</td>
                   <td className="px-2 py-1.5">{it.status && <Pill s={it.status}>{it.status} v{it.version_no}</Pill>}</td>
                   <td className="px-2 py-1.5 text-right">{it.n}</td>
                   <td className="px-2 py-1.5 text-right tabular-nums">{f1(it.w)}</td>
-                  <td className="px-2 py-1.5 text-xs whitespace-nowrap">{it.balances.map((b: any) => <span key={b.headcount} className={`mr-1 ${b.status === '확정' ? 'text-green-700 font-medium' : 'text-gray-400'}`}>{b.headcount}인 {f1(b.cycle_sec ?? 0)}</span>)}</td>
+                  <td className="px-2 py-1.5 text-xs whitespace-nowrap">{it.balances.map((b: any) => { const s = b.status !== '확정' ? '초안' : b.stale ? '다시' : '확정'; return <span key={b.headcount} title={s === '확정' ? '확정' : s === '다시' ? '확정했지만 요소작업이 바뀜 — 다시 확정' : '초안 (확정 안 함)'} className={`inline-block mr-1 px-1.5 py-0.5 rounded border ${s === '확정' ? 'border-green-500 bg-green-50 text-green-800 font-semibold' : s === '다시' ? 'border-amber-400 bg-amber-50 text-amber-800' : 'border-dashed border-gray-300 text-gray-400'}`}>{s === '확정' ? '✓ ' : s === '다시' ? '⚠ ' : ''}{b.headcount}인 {f1(b.cycle_sec ?? 0)}</span> })}</td>
                   <td className="px-2 py-1.5 text-xs font-mono max-w-xs truncate">{it.product_codes.join(', ')}</td>
                   <td className="px-2 py-1.5 text-right text-xs">{it.records || ''}</td>
                 </tr>))}

@@ -40,11 +40,12 @@ export async function PUT(req: NextRequest, { params }: { params: { code: string
          String(e.element_name).trim().slice(0, 200), sec, meas, ex, e.waste ? String(e.waste).slice(0, 100) : null,
          ['VA', 'BVA', 'NVA'].includes(e.value_class) ? e.value_class : null, e.note ? String(e.note).slice(0, 300) : null])
     }
-    // 편성안: 새 버전으로 옮기되 요소 수가 다르면 배정을 비우고(화면에서 자동 편성), 모두 초안으로
+    // 편성안: 초안은 새 버전으로 옮기되 요소 수가 다르면 배정을 비움(화면에서 자동 편성).
+    // 확정 편성은 예전 버전에 그대로 둠 → 오늘 현황 '다시 확정할 것'·편집 창 '요소작업 바뀜 — 다시 확정'에 뜨고, 다시 확정하면 새 버전으로 옮겨짐
     await client.query(
-      `update st_balance set version_id = $2, status = '초안', updated_at = now(),
+      `update st_balance set version_id = $2, updated_at = now(),
          assign = case when cardinality(assign) = $3 then assign else '{}'::int[] end
-       where st_code = $1`, [code, vid, els.length])
+       where st_code = $1 and status <> '확정'`, [code, vid, els.length])
     await client.query('commit')
     return NextResponse.json({ ok: true, version_no: Number(cur.rows[0].n) + 1 })
   } catch (e: any) {

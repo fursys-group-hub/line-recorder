@@ -16,7 +16,7 @@ export async function GET() {
              l.version_no, l.status,
              (select coalesce(sum(sec),0)::float8 from st_element e where e.version_id = l.version_id) as w,
              (select count(*)::int from st_element e where e.version_id = l.version_id) as n,
-             (select coalesce(json_agg(json_build_object('headcount', b.headcount, 'cycle_sec', b.cycle_sec::float8, 'status', b.status) order by b.headcount), '[]')
+             (select coalesce(json_agg(json_build_object('headcount', b.headcount, 'cycle_sec', b.cycle_sec::float8, 'status', b.status, 'stale', b.version_id is distinct from l.version_id) order by b.headcount), '[]')
                 from st_balance b where b.st_code = i.st_code) as balances,
              (select count(*)::int from line_records r where r.item_code = any (i.product_codes || i.st_code) and r.st_seconds is not null) as records
       from st_item i left join latest l on l.st_code = i.st_code
