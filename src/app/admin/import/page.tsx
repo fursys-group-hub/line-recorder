@@ -1,5 +1,5 @@
 'use client'
-import { useState, useRef } from 'react'
+import { useState } from 'react'
 import BomApi from './BomApi'
 
 function StatusBadge({ s }: { s:string }) {
@@ -12,7 +12,6 @@ function StatusBadge({ s }: { s:string }) {
 export default function ImportPage() {
   const [planStatus,setPlanStatus]=useState('idle'); const [planRows,setPlanRows]=useState<any[]>([]); const [planMsg,setPlanMsg]=useState(''); const [planKind,setPlanKind]=useState<'assembly'|'process'|''>('')
   const [auto,setAuto]=useState<{keys:string[];n:number}>()
-  const planRef=useRef<HTMLInputElement>(null)
 
   async function parsePlans(file:File) {
     setPlanStatus('parsing'); setPlanMsg(''); setPlanKind('')
@@ -65,15 +64,15 @@ export default function ImportPage() {
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-3">
           <div className="w-8 h-8 bg-green-100 rounded-lg flex items-center justify-center text-green-700 text-sm font-bold">XL</div>
-          <div className="flex-1"><h2 className="text-sm font-medium text-gray-900">생산 계획 등록 <span className="text-xs font-normal text-gray-400">(조립·가공 자동 감지)</span></h2><p className="text-xs text-gray-400 mt-0.5">조립/가공 계획 .xls 파일 업로드 — 부품코드 유무로 자동 구분</p></div>
+          <div className="flex-1"><h2 className="text-sm font-medium text-gray-900">생산 계획 등록 <span className="text-xs font-normal text-gray-400">(조립·가공 자동 감지)</span></h2><p className="text-xs text-gray-400 mt-0.5">조립/가공 계획 .xls·.xlsx 파일 업로드 — 부품코드 유무로 자동 구분</p></div>
           {planKind&&(planStatus==='preview'||planStatus==='uploading')&&<span className={`text-xs px-2 py-0.5 rounded font-medium ${planKind==='process'?'bg-orange-50 text-orange-700':'bg-green-50 text-green-700'}`}>{planKind==='process'?'가공':'조립'}</span>}
           <StatusBadge s={planStatus} />
         </div>
         <div className="p-5 space-y-4">
-          <input ref={planRef} type="file" accept=".xls,.xlsx" className="hidden" onChange={e=>e.target.files?.[0]&&parsePlans(e.target.files[0])} />
           {(planStatus==='idle'||planStatus==='error')&&(
             <div>
-              <button onClick={()=>planRef.current?.click()} className="flex items-center gap-2 px-4 py-2.5 border-2 border-dashed border-gray-300 rounded-xl text-sm text-gray-500 hover:border-green-400 hover:text-green-700 transition-colors w-full justify-center">XLS 파일 선택</button>
+              <label className="flex items-center gap-2 px-4 py-2.5 border-2 border-dashed border-gray-300 rounded-xl text-sm text-gray-500 hover:border-green-400 hover:text-green-700 transition-colors w-full justify-center cursor-pointer">XLS·XLSX 파일 선택
+                <input type="file" accept=".xls,.xlsx" className="hidden" onChange={e=>{ const f=e.target.files?.[0]; e.target.value=''; if(f) parsePlans(f) }} /></label>
               {planMsg&&<p className="text-xs text-red-600 mt-2">{planMsg}</p>}
             </div>
           )}

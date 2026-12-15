@@ -23,7 +23,7 @@ export default function BomApi({ auto }: { auto?: { keys: string[]; n: number } 
       if (d.ok) {
         const last = localStorage.getItem('lr_bom_store')
         if (last && d.stores.some((s: any) => s.code === last)) setStore(last)   // 지난번에 고른 사업장만 다시 씀 (대신 고르지 않음)
-        setPick(new Set(d.items.map((i: any) => `${i.item_code}::${i.color_code}`)))
+        setPick(new Set(d.items.filter((i: any) => !i.has_bom).map((i: any) => `${i.item_code}::${i.color_code}`)))   // 이미 BOM 있는 단품은 처음엔 빼 둠
       }
     })
   }, [])
