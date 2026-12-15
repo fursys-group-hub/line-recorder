@@ -1,4 +1,5 @@
--- BOM 중복 금지 규칙 (ST_SCHEMA_SQL 18번과 같음)
+-- BOM 중복 금지 규칙·기본값 (ST_SCHEMA_SQL 18·19번과 같음)
+-- 18) BOM 중복 금지 규칙. 운영 DB에는 빠져 있어 BOM 저장(CSV·API)의 on conflict가 실패했음.
 --     규칙이 없을 때만: 같은 자재(코드+색상)는 먼저 생긴 것 하나로 합치고, 같은 BOM 줄은 최근 것 하나만 남긴 뒤 규칙 추가
 do $$
 declare has_m boolean; has_b boolean;
@@ -26,3 +27,12 @@ begin
     create unique index bom_item_color_material_uq on bom (item_code, color_code, material_id);
   end if;
 end $$;
+
+-- 19) BOM 표 기본값. 운영 DB에는 빠져 있어 새 자재·BOM 줄 저장이 id null 로 실패했음 (supabase_schema_v3 와 같게)
+alter table materials alter column id set default gen_random_uuid();
+alter table materials alter column is_active set default true;
+alter table materials alter column created_at set default now();
+alter table bom alter column id set default gen_random_uuid();
+alter table bom alter column quantity set default 1;
+alter table bom alter column is_active set default true;
+alter table bom alter column created_at set default now();

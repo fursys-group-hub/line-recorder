@@ -215,4 +215,13 @@ begin
     create unique index bom_item_color_material_uq on bom (item_code, color_code, material_id);
   end if;
 end $$;
+
+-- 19) BOM 표 기본값. 운영 DB에는 빠져 있어 새 자재·BOM 줄 저장이 id null 로 실패했음 (supabase_schema_v3 와 같게)
+alter table materials alter column id set default gen_random_uuid();
+alter table materials alter column is_active set default true;
+alter table materials alter column created_at set default now();
+alter table bom alter column id set default gen_random_uuid();
+alter table bom alter column quantity set default 1;
+alter table bom alter column is_active set default true;
+alter table bom alter column created_at set default now();
 `
