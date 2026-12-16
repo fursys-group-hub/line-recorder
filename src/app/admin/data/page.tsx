@@ -16,6 +16,7 @@ export default function DataPage() {
         <div><div className="text-sm font-semibold mb-2">① 가공비 <span className="text-xs text-gray-400 font-normal">월 1회 · 신제품 등록 때</span></div><ProcImport onDone={loadLogs} /></div>
         <div><div className="text-sm font-semibold mb-2">② 월 가공실적 <span className="text-xs text-gray-400 font-normal">월 1회 · 가공비 다음에</span></div><EquipImport onDone={loadLogs} /></div>
       </div>
+      <PackImport onDone={loadLogs} />
       <CodePanel onChanged={() => {}} />
       <MasterImport />
       <DataGuide />
@@ -25,9 +26,9 @@ export default function DataPage() {
           <table className="w-full text-sm"><tbody>{logs.map((l, i) => (
             <tr key={i} className="border-t border-gray-100">
               <td className="px-2 py-1.5 text-xs whitespace-nowrap">{dt(l.created_at)} {new Date(l.created_at).toTimeString().slice(0, 5)}</td>
-              <td className="px-2 py-1.5 text-xs">{l.kind === '가공실적' ? '월 가공실적' : l.kind}</td>
+              <td className="px-2 py-1.5 text-xs">{l.kind === '가공실적' ? '월 가공실적' : l.kind === '조립실적' ? '조립 실적(포장실적상세)' : l.kind}</td>
               <td className="px-2 py-1.5 text-xs text-gray-500">{l.file_name}</td>
-              <td className="px-2 py-1.5 text-xs text-gray-500">{l.summary ? `${l.summary.rows?.toLocaleString()}행 · 재공-설비 ${l.summary.links?.toLocaleString()}건${l.summary.new_equips?.length ? ` · 새 설비 ${l.summary.new_equips.length}` : ''}` : ''}</td>
+              <td className="px-2 py-1.5 text-xs text-gray-500">{l.summary ? `${l.summary.rows?.toLocaleString()}행 · ${l.kind === '조립실적' ? '단품-라인' : '재공-설비'} ${l.summary.links?.toLocaleString()}건${l.summary.new_equips?.length ? ` · 새 설비 ${l.summary.new_equips.length}` : ''}` : ''}</td>
             </tr>))}</tbody></table>)}
       </div>
     </div>
@@ -67,6 +68,40 @@ function EquipImport({ onDone }: { onDone: () => void }) {
       <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-indigo-500'}`}>월 가공실적 CSV 올리기
         <input type="file" accept=".csv,.txt" onChange={onFile} disabled={busy} className="hidden" /></label>
       <p className="text-xs text-gray-500 mt-1">재공이 거치는 설비를 연결하고, 새 설비·실적 끊긴 설비를 찾아요. 같은 기간을 다시 올려도 겹치지 않아요.</p>
+      {msg && <p className="text-xs text-gray-700 mt-1">{msg}</p>}
+    </div>
+  )
+}
+
+// 조립 실적(데이터링크 생산일지_포장실적상세 PRS0010) → 단품·색상·조립라인별 최근 기준인원·표준시간 = 조립 ERP 기준
+function PackImport({ onDone }: { onDone: () => void }) {
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0]; e.target.value = ''
+    if (!f) return
+    setBusy(true); setMsg('파일 읽는 중…')
+    const rows = parseDelimited(decodeFile(await f.arrayBuffer()))
+    const h = (rows[0] ?? []).map(x => x.replace(/^\uFEFF/, '').trim())
+    const c = ['제품코드', '색상', '생산라인', '건수', '생산량', '최근생산일', '기준인원', '표준시간'].map(n => h.indexOf(n))
+    if (c[0] < 0 || c[2] < 0 || c[7] < 0) { setBusy(false); setMsg('조립 실적 쿼리 결과 파일이 아니에요 (제품코드·생산라인·표준시간 열 필요)'); return }
+    const data = rows.slice(1).filter(r => r[c[0]] && r[c[2]]).map(r => c.map(i => (i >= 0 ? r[i] ?? '' : '')))
+    if (!data.length) { setBusy(false); setMsg('넣을 행이 없어요'); return }
+    setMsg(`올리는 중… ${data.length.toLocaleString()}행`)
+    const send = () => api('/api/st/pack', 'POST', { file_name: f.name, rows: data })
+    let r = await send()
+    if (r.needsMigration) { await api('/api/st/setup', 'POST', {}); r = await send() }   // 예전 DB: 조립 실적 표를 만들고 한 번 더
+    setBusy(false)
+    if (!r.ok) { setMsg(r.error ?? '저장 실패'); return }
+    setMsg(`완료: ${r.summary.rows.toLocaleString()}행 → 단품·색상·라인 ${r.summary.links.toLocaleString()}건`)
+    onDone()
+  }
+  return (
+    <div className="bg-white rounded-xl p-5 shadow-sm">
+      <div className="text-sm font-semibold mb-2">⑤ 조립 실적 (생산일지_포장실적상세) <span className="text-xs text-gray-400 font-normal">데이터링크 · 월 1회</span></div>
+      <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-indigo-500'}`}>조립 실적 CSV 올리기
+        <input type="file" accept=".csv,.txt" onChange={onFile} disabled={busy} className="hidden" /></label>
+      <p className="text-xs text-gray-500 mt-1">단품·색상·조립라인별 <b>가장 최근 실적의 기준인원·표준작업시간</b>을 조립 ERP 기준으로 남겨요. 단품별 ST의 조립 칸에 앱 확정 편성과 나란히 보여요. 같은 기간을 다시 올려도 겹치지 않아요.</p>
       {msg && <p className="text-xs text-gray-700 mt-1">{msg}</p>}
     </div>
   )

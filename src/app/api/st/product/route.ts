@@ -51,10 +51,14 @@ export async function GET(req: NextRequest) {
               coalesce(e.excluded, false) as excluded   -- 쇼트·도장 등 ST 대상 아닌 설비
        from st_wip_equip w left join st_equip e using (equip)
        where w.wip_code = any($1) and w.std_sec is not null order by w.wip_code, w.step_name, w.equip`, [procCodes])).rows : []
+    // 생산일지_포장실적상세의 조립라인별 기준인원·표준시간 (조립 실적 올릴 때 저장). 이 색상이 없으면 화면이 다른 색상 최근 값을 씀
+    const packs = (await pool.query(
+      `select color, line, headcount, std_sec::float8 as std_sec, cnt, qty::float8 as qty, last_date
+       from st_product_pack where product_code = $1 and std_sec > 0 order by last_date desc nulls last`, [code])).rows
     return NextResponse.json({
       ok: true, code, color, colors, wage, series: meta?.series ?? null,
       product_name: procs[0]?.product_name ?? meta?.item_name ?? null,
-      procs, assembly, procSt, records, steps,
+      procs, assembly, procSt, records, steps, packs,
     })
   } catch (e: any) {
     if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })

@@ -247,4 +247,18 @@ end $$;
 
 -- 21) 현장 이슈 구분: '불량' / '개선 요청' (비어 있으면 예전 기록 = 불량)
 alter table line_records add column if not exists issue_kind text;
+
+-- 22) 생산일지_포장실적상세(PRS0010): 단품·색상·조립라인별 가장 최근 실적의 기준인원·표준작업시간(개당 초) = 조립 ERP 기준
+create table if not exists st_product_pack (
+  product_code text not null,
+  color        text not null default '',
+  line         text not null,
+  headcount    int,
+  std_sec      numeric,
+  cnt          int,
+  qty          numeric,
+  last_date    text,
+  updated_at   timestamptz default now(),
+  primary key (product_code, color, line)
+);
 `

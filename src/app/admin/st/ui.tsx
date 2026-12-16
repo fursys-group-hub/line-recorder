@@ -149,6 +149,11 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
         ) : assembly.map(st => {
           const erp = lineRows.find((l: any) => l.proc_code === st.line_code) ?? lineRows[0]
           const erpMan = erp?.unit_price != null ? erp.unit_price / d.wage : null
+          // ERP 생산일지(포장실적상세): 이 색상의 라인별 최근 기준인원·표준시간. 이 색상 실적이 없으면 다른 색상의 라인별 최근 값
+          const allPk: any[] = d.packs ?? []
+          const own = allPk.filter(p => p.color === d.color)
+          const pks = (own.length ? own : allPk).filter((p, i, a) => a.findIndex(q => q.line === p.line) === i)
+          const conf = st.balances.filter(b => b.status === '확정' && !balInfo(st, b).stale)
           return (
             <div key={st.st_code} className="border border-gray-200 rounded-lg p-3 mb-2">
               <div className="flex items-center gap-2 flex-wrap">
@@ -164,6 +169,22 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                     {b.note && <div className="text-gray-500">{b.note}</div>}
                   </div>) }) : <span className="text-xs text-gray-400">인원별 편성안이 아직 없어요 — '열기'에서 1인·다인원 편성을 만들어 확정하세요</span>}
               </div>
+              {pks.length > 0 && (
+                <div className="mt-2 text-xs space-y-0.5">
+                  {pks.map(p => {
+                    const man = (p.headcount ?? 1) * p.std_sec
+                    const b = conf.find(x => x.headcount === p.headcount) ?? conf[0]
+                    const bi = b ? balInfo(st, b) : null
+                    const diff = bi ? bi.std * bi.n / man - 1 : null
+                    return (
+                      <div key={p.line} className="flex flex-wrap gap-x-2 items-baseline">
+                        <span className="bg-slate-200 text-slate-700 rounded px-1.5 font-medium">ERP 생산일지</span>
+                        <span>{p.line} · 기준 <b>{p.headcount ?? '—'}인</b> · 표준 <b>{f1(p.std_sec)}초</b>/개 → 인·초 <b>{f1(man)}</b></span>
+                        <span className="text-gray-400">최근 {p.last_date ? `${p.last_date.slice(2, 4)}.${+p.last_date.slice(4, 6)}.${+p.last_date.slice(6, 8)}` : '—'} · {p.cnt}건{own.length ? '' : ` · ${p.color} 색상 기준`}</span>
+                        {bi && <span className={diff != null && Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : 'text-gray-600'}>앱 {bi.n}인 확정 인·초 {f1(bi.std * bi.n)} ({pct(diff!)}){bi.n !== p.headcount ? <span className="text-amber-700 font-medium"> · 인원 {p.headcount} → {bi.n}인</span> : ''}</span>}
+                      </div>)
+                  })}
+                </div>)}
               {erp && <div className="text-xs text-gray-500 mt-2">ERP {erp.proc_name}: 가공단가 {erp.unit_price?.toLocaleString('ko-KR') ?? '—'}원 → 공수 {erpMan != null ? f1(erpMan) : '—'}초{erp.base_headcount && erpMan != null ? ` (기준 ${erp.base_headcount}명 → C/T ${f1(erpMan / erp.base_headcount)}초)` : ''}</div>}
             </div>)
         })}
@@ -852,6 +873,30 @@ OUTER APPLY (SELECT TOP 1 x.공정명, x.기준인원, x.표준시간
              ORDER BY x.작업완료시간 DESC) s
 ORDER BY g.제품코드, g.색상, g.설비명`,
     note: '제품코드는 대부분 단품코드라서, 부품명이 가공비의 재공 이름과 같은 것으로 재공코드를 찾아 설비에 연결해요. 가공비를 먼저 올려야 연결돼요. 쇼트·도장 설비는 ST 관리에서 빠져요(설비 기준표에서 바꿀 수 있음).',
+  },
+  {
+    title: '⑤ 조립 실적 — 단품별 조립라인 기준인원·표준시간 (ERP 생산일지_포장실적상세)',
+    when: '월 1회 (전월 1일~말일) / 처음에는 최근 24개월',
+    path: '데이터링크에서 아래 쿼리 실행(날짜만 바꿈) → 결과 CSV 다운로드 → "조립 실적 CSV 올리기"',
+    query: `-- 생산일지_포장실적상세의 생산라인 = 조립라인. 제품코드·색상·라인별로 묶고, 가장 최근 실적의 기준인원·표준작업시간(개당 초)을 붙임
+SELECT g.*, s.기준인원, s.[표준작업시간(초)] AS 표준시간
+FROM (SELECT 제품코드, 색상, 생산라인,
+             MAX(제품명) AS 제품명,
+             COUNT(*)    AS 건수,
+             SUM(생산량) AS 생산량,
+             MAX(생산일) AS 최근생산일
+      FROM sidiz.DM_ERP_시디즈_생산일지_포장실적상세_PRS0010_M01
+      WHERE 사업장코드 = 'PSE'
+        AND 생산일 BETWEEN '20261101' AND '20261130'
+        AND 생산라인 IS NOT NULL
+      GROUP BY 제품코드, 색상, 생산라인) g
+OUTER APPLY (SELECT TOP 1 x.기준인원, x.[표준작업시간(초)]
+             FROM sidiz.DM_ERP_시디즈_생산일지_포장실적상세_PRS0010_M01 x
+             WHERE x.사업장코드 = 'PSE' AND x.제품코드 = g.제품코드 AND x.색상 = g.색상
+               AND x.생산라인 = g.생산라인 AND x.생산일 = g.최근생산일
+             ORDER BY x.작업종료시간 DESC) s
+ORDER BY g.제품코드, g.색상, g.생산라인`,
+    note: '표준작업시간 = 한 개가 나오는 간격(C/T), 인·초 = 기준인원 × 표준작업시간. 단품별 ST 조립 칸에서 같은 인원의 앱 확정 편성과 비교해요.',
   },
   {
     title: '③ 그룹사 의자 출고량 — 단품코드↔시리즈',
