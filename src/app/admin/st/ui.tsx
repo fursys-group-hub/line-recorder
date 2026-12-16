@@ -1019,7 +1019,7 @@ export function ProcImport({ onDone }: { onDone: () => void }) {
       const prev = m.get(k)
       if (prev && (prev[8] !== '' || price === '')) continue // 같은 제품·색상·공정이 겹치면 단가 있는 행 우선
       // 자재컬러가 빈 행 = 조립라인(라인]T80 등), 나머지 = 재공 공정
-      m.set(k, [product, color, r[c.name] ?? '', r[c.kind], proc, r[c.pname] ?? '', (r[c.pcolor] ?? '') === '' ? '라인' : '공정', r[c.qty] ?? '', price])
+      m.set(k, [product, color, r[c.name] ?? '', r[c.kind], proc, r[c.pname] ?? '', (r[c.pcolor] ?? '') === '' ? '라인' : '공정', r[c.qty] ?? '', price, r[c.pcolor] ?? ''])
     }
     const all = Array.from(m.values())
     if (!all.length) { setBusy(false); setMsg('넣을 행이 없어요'); return }

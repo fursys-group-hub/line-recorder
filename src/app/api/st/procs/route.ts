@@ -22,13 +22,13 @@ export async function GET() {
 }
 
 // 올리기: 데이터링크 가공비 추출 CSV를 화면에서 읽어 묶음으로 보냄
-// body: { reset: 첫 묶음이면 true (기존 제품-공정 연결을 지우고 새로 채움), rows: [제품코드, 제품컬러, 제품명, 제품구분, 공정코드, 공정명, 종류(라인|공정), 소요량, 가공단가][] }
+// body: { reset: 첫 묶음이면 true (기존 제품-공정 연결을 지우고 새로 채움), rows: [제품코드, 제품컬러, 제품명, 제품구분, 공정코드, 공정명, 종류(라인|공정), 소요량, 가공단가, 재공컬러][] }
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const rows: unknown[][] = Array.isArray(body.rows) ? body.rows : []
   if (rows.length > 20000) return NextResponse.json({ ok: false, error: '한 번에 2만 행까지' }, { status: 400 })
-  // 0 제품코드, 1 제품컬러, 2 제품명, 3 제품구분, 4 공정코드, 5 공정명, 6 종류, 7 소요량, 8 가공단가
-  const cols: (string | number | null)[][] = [[], [], [], [], [], [], [], [], []]
+  // 0 제품코드, 1 제품컬러, 2 제품명, 3 제품구분, 4 공정코드, 5 공정명, 6 종류, 7 소요량, 8 가공단가, 9 재공컬러
+  const cols: (string | number | null)[][] = [[], [], [], [], [], [], [], [], [], []]
   const seen = new Set<string>()
   for (const r of rows) {
     const product = String(r?.[0] ?? '').trim().toUpperCase()
@@ -42,6 +42,7 @@ export async function POST(req: NextRequest) {
     cols[0].push(product); cols[1].push(color); cols[2].push(String(r?.[2] ?? '').slice(0, 200) || null); cols[3].push(String(r?.[3] ?? '').slice(0, 10) || null)
     cols[4].push(proc); cols[5].push(String(r?.[5] ?? '').slice(0, 200) || null); cols[6].push(kind)
     cols[7].push(Number.isFinite(qty) && r?.[7] !== '' ? qty : null); cols[8].push(Number.isFinite(price) && r?.[8] !== '' ? price : null)
+    cols[9].push(String(r?.[9] ?? '').trim().toUpperCase().slice(0, 30) || null)
   }
   const client = await pool.connect()
   try {
@@ -57,11 +58,11 @@ export async function POST(req: NextRequest) {
        on conflict (proc_code) do update set proc_name = coalesce(excluded.proc_name, st_proc.proc_name), kind = excluded.kind, updated_at = now()`,
       [cols[4], cols[5], cols[6]])
     await client.query(
-      `insert into st_product_proc (product_code, product_color, product_name, product_kind, proc_code, qty, unit_price)
-       select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::numeric[], $7::numeric[])
+      `insert into st_product_proc (product_code, product_color, product_name, product_kind, proc_code, qty, unit_price, proc_color, proc_name)
+       select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::numeric[], $7::numeric[], $8::text[], $9::text[])
        on conflict (product_code, product_color, proc_code) do update set product_name = excluded.product_name, product_kind = excluded.product_kind,
-         qty = excluded.qty, unit_price = excluded.unit_price, updated_at = now()`,
-      [cols[0], cols[1], cols[2], cols[3], cols[4], cols[7], cols[8]])
+         qty = excluded.qty, unit_price = excluded.unit_price, proc_color = excluded.proc_color, proc_name = excluded.proc_name, updated_at = now()`,
+      [cols[0], cols[1], cols[2], cols[3], cols[4], cols[7], cols[8], cols[9], cols[5]])
     await client.query('commit')
     return NextResponse.json({ ok: true, saved: cols[0].length })
   } catch (e: any) {

@@ -102,10 +102,10 @@ export async function POST(req: NextRequest) {
        select u.*, coalesce(
            (select pp.proc_code from st_product_proc pp join st_proc pr using (proc_code)
              where pp.product_code = u.p and pr.kind = '공정'
-               and regexp_replace(pr.proc_name, '[[:space:]]', '', 'g') = regexp_replace(u.part, '[[:space:]]', '', 'g') limit 1),
+               and regexp_replace(coalesce(pp.proc_name, pr.proc_name), '[[:space:]]', '', 'g') = regexp_replace(u.part, '[[:space:]]', '', 'g') limit 1),
            (select pp.proc_code from st_product_proc pp join st_proc pr using (proc_code)
              where pp.product_code in (select product_code from st_product_proc where proc_code = u.p) and pr.kind = '공정'
-               and regexp_replace(pr.proc_name, '[[:space:]]', '', 'g') = regexp_replace(u.part, '[[:space:]]', '', 'g') limit 1),
+               and regexp_replace(coalesce(pp.proc_name, pr.proc_name), '[[:space:]]', '', 'g') = regexp_replace(u.part, '[[:space:]]', '', 'g') limit 1),
            (select proc_code from st_proc where proc_code = u.p and kind = '공정')) as wip
        from up u`)
     const linked = await client.query(
@@ -115,11 +115,12 @@ export async function POST(req: NextRequest) {
               (array_agg(hc::numeric::int order by last desc) filter (where hc <> ''))[1],
               (array_agg(sec::numeric order by last desc) filter (where sec <> ''))[1]
        from m where wip is not null group by wip, equip
+       -- 기준인원·표준시간: 더 최근 값이거나, 저장된 값이 비어 있으면 채움 (빈 실적이 먼저 들어와 최근일만 앞서면 영영 못 채우던 문제)
        on conflict (wip_code, equip) do update set part_name = excluded.part_name,
          last_date = greatest(st_wip_equip.last_date, excluded.last_date),
-         step_name = case when excluded.last_date >= coalesce(st_wip_equip.last_date, '') and excluded.std_sec is not null then excluded.step_name else st_wip_equip.step_name end,
-         headcount = case when excluded.last_date >= coalesce(st_wip_equip.last_date, '') and excluded.std_sec is not null then excluded.headcount else st_wip_equip.headcount end,
-         std_sec   = case when excluded.last_date >= coalesce(st_wip_equip.last_date, '') and excluded.std_sec is not null then excluded.std_sec else st_wip_equip.std_sec end,
+         step_name = case when excluded.std_sec is not null and (st_wip_equip.std_sec is null or excluded.last_date >= coalesce(st_wip_equip.last_date, '')) then excluded.step_name else st_wip_equip.step_name end,
+         headcount = case when excluded.std_sec is not null and (st_wip_equip.std_sec is null or excluded.last_date >= coalesce(st_wip_equip.last_date, '')) then excluded.headcount else st_wip_equip.headcount end,
+         std_sec   = case when excluded.std_sec is not null and (st_wip_equip.std_sec is null or excluded.last_date >= coalesce(st_wip_equip.last_date, '')) then excluded.std_sec else st_wip_equip.std_sec end,
          updated_at = now()`)
     const cnt = (await client.query(
       `select count(*)::int as rows, count(*) filter (where wip is null and not (equip ~ $1))::int as unlinked,

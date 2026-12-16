@@ -269,4 +269,9 @@ create table if not exists st_color_use (
   use_kind   text not null,
   primary key (item_code, color)
 );
+
+-- 24) 단품별 재공 색상·이름 (가공비의 자재컬러·자재명칭). 같은 재공코드라도 색상마다 이름이 다름
+--     예: ETHW001274-R000 SG = [1층]중심봉 포장(70G, SG), WGR = [2층]중심봉 포장(70G, WGR, BK스핀들 사양)
+alter table st_product_proc add column if not exists proc_color text;
+alter table st_product_proc add column if not exists proc_name text;
 `
