@@ -148,7 +148,6 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
           </div>
         ) : assembly.map(st => {
           const erp = lineRows.find((l: any) => l.proc_code === st.line_code) ?? lineRows[0]
-          const erpMan = erp?.unit_price != null ? erp.unit_price / d.wage : null
           // ERP 생산일지(포장실적상세): 이 색상의 라인별 최근 기준인원·표준시간. 이 색상 실적이 없으면 다른 색상의 라인별 최근 값
           const allPk: any[] = d.packs ?? []
           const own = allPk.filter(p => p.color === d.color)
@@ -169,23 +168,57 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                     {b.note && <div className="text-gray-500">{b.note}</div>}
                   </div>) }) : <span className="text-xs text-gray-400">인원별 편성안이 아직 없어요 — '열기'에서 1인·다인원 편성을 만들어 확정하세요</span>}
               </div>
-              {pks.length > 0 && (
-                <div className="mt-2 text-xs space-y-0.5">
-                  {pks.map(p => {
-                    const man = (p.headcount ?? 1) * p.std_sec
-                    const b = conf.find(x => x.headcount === p.headcount) ?? conf[0]
-                    const bi = b ? balInfo(st, b) : null
-                    const diff = bi ? bi.std * bi.n / man - 1 : null
-                    return (
-                      <div key={p.line} className="flex flex-wrap gap-x-2 items-baseline">
-                        <span className="bg-slate-200 text-slate-700 rounded px-1.5 font-medium">ERP 생산일지</span>
-                        <span>{p.line} · 기준 <b>{p.headcount ?? '—'}인</b> · 표준 <b>{f1(p.std_sec)}초</b>/개 → 인·초 <b>{f1(man)}</b></span>
-                        <span className="text-gray-400">최근 {p.last_date ? `${p.last_date.slice(2, 4)}.${+p.last_date.slice(4, 6)}.${+p.last_date.slice(6, 8)}` : '—'} · {p.cnt}건{own.length ? '' : ` · ${p.color} 색상 기준`}</span>
-                        {bi && <span className={diff != null && Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : 'text-gray-600'}>앱 {bi.n}인 확정 인·초 {f1(bi.std * bi.n)} ({pct(diff!)}){bi.n !== p.headcount ? <span className="text-amber-700 font-medium"> · 인원 {p.headcount} → {bi.n}인</span> : ''}</span>}
-                      </div>)
-                  })}
-                </div>)}
-              {erp && <div className="text-xs text-gray-500 mt-2">ERP {erp.proc_name}: 가공단가 {erp.unit_price?.toLocaleString('ko-KR') ?? '—'}원 → 공수 {erpMan != null ? f1(erpMan) : '—'}초{erp.base_headcount && erpMan != null ? ` (기준 ${erp.base_headcount}명 → C/T ${f1(erpMan / erp.base_headcount)}초)` : ''}</div>}
+              {/* ERP 기준(생산일지 라인별 + 가공단가) ↔ 앱 측정 ST — 가공·서브 공정 표와 같은 모양 */}
+              {(() => {
+                const rows = pks.length ? pks : erp ? [{ line: erp.proc_name, headcount: null, std_sec: null }] : []
+                if (!rows.length) return null
+                const allow = 1 + (st.allowance_pct || 0) / 100
+                return (
+                  <div className="overflow-x-auto mt-3">
+                    <table className="w-full text-sm">
+                      <thead className="text-xs text-gray-500">
+                        <tr className="bg-gray-50">
+                          {['단품코드', '단품명칭 · 조립라인'].map(h => <th key={h} rowSpan={2} className="px-2 py-1.5 text-left font-medium whitespace-nowrap align-bottom">{h}</th>)}
+                          <th colSpan={4} className="px-2 py-1 text-center font-semibold text-slate-700 bg-slate-200 border-l-2 border-white">ERP 기준</th>
+                          <th colSpan={3} className="px-2 py-1 text-center font-semibold text-indigo-700 bg-indigo-100 border-l-2 border-white">앱 측정 ST</th>
+                          {['차이', '생산일지 최근'].map(h => <th key={h} rowSpan={2} className="px-2 py-1.5 text-left font-medium whitespace-nowrap align-bottom">{h}</th>)}
+                        </tr>
+                        <tr>
+                          {['생산일지 인', '초', '인·초', '가공단가 공수(인·초)'].map((h, i) => <th key={h} className={`px-2 py-1 text-right font-medium whitespace-nowrap bg-slate-100 ${i === 0 ? 'border-l-2 border-white' : ''}`}>{h}</th>)}
+                          {['인', '초', '인·초'].map((h, i) => <th key={h} className={`px-2 py-1 text-right font-medium whitespace-nowrap bg-indigo-50 ${i === 0 ? 'border-l-2 border-white' : ''}`}>{h}</th>)}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((p: any) => {
+                          const logMan = p.std_sec != null ? (p.headcount ?? 1) * p.std_sec : null
+                          const ln = lineRows.find((l: any) => l.proc_name === p.line)
+                          const priceMan = ln?.unit_price != null ? ln.unit_price / d.wage : null
+                          // 앱: 생산일지 인원과 같은 인원의 확정 편성 → 다른 확정 → 요소 합(1인)
+                          const b = conf.find(x => x.headcount === p.headcount) ?? conf[0]
+                          const bi = b ? balInfo(st, b) : null
+                          const ourN = bi ? bi.n : 1, ourSec = bi ? bi.std : W(st.elements) * allow, ourMan = ourSec * ourN
+                          const base = logMan ?? priceMan
+                          const diff = base ? ourMan / base - 1 : null
+                          const hcChanged = p.headcount != null && ourN !== p.headcount
+                          return (
+                            <tr key={p.line} className={`border-t border-gray-100 ${hcChanged ? 'bg-amber-50' : ''}`}>
+                              <td className="px-2 py-1.5 font-mono text-xs whitespace-nowrap">{d.code}</td>
+                              <td className="px-2 py-1.5">{d.product_name ?? ''}<div className="text-xs text-gray-400">{p.line}{p.color ? ` · ${p.color}` : ''}</div></td>
+                              <td className={`px-2 py-1.5 text-right tabular-nums bg-slate-50 border-l-2 border-white ${hcChanged ? 'text-amber-700 font-semibold' : ''}`}>{p.headcount ?? '—'}</td>
+                              <td className="px-2 py-1.5 text-right tabular-nums bg-slate-50">{p.std_sec != null ? f1(p.std_sec) : '—'}</td>
+                              <td className="px-2 py-1.5 text-right tabular-nums font-medium bg-slate-50">{logMan != null ? f1(logMan) : '—'}</td>
+                              <td className="px-2 py-1.5 text-right tabular-nums text-gray-500 bg-slate-50">{priceMan != null ? f1(priceMan) : '—'}</td>
+                              <td className={`px-2 py-1.5 text-right tabular-nums bg-indigo-50/60 border-l-2 border-white ${hcChanged ? 'text-amber-700 font-semibold' : ''}`}>{ourN}</td>
+                              <td className="px-2 py-1.5 text-right tabular-nums bg-indigo-50/60">{f1(ourSec)}</td>
+                              <td className="px-2 py-1.5 text-right tabular-nums font-medium bg-indigo-50/60">{f1(ourMan)}{!bi && <div className="text-[11px] text-gray-400 font-normal whitespace-nowrap">확정 편성 없음 · 요소 합</div>}</td>
+                              <td className={`px-2 py-1.5 text-right tabular-nums ${diff != null && Math.abs(diff) > 0.15 ? 'text-red-600 font-semibold' : ''}`}>{diff != null ? pct(diff) : ''}{hcChanged && <div className="text-[11px] text-amber-700 font-medium whitespace-nowrap">인원 {p.headcount} → {ourN}인</div>}</td>
+                              <td className="px-2 py-1.5 text-xs text-gray-500 whitespace-nowrap">{p.last_date ? `${p.last_date.slice(2, 4)}.${+p.last_date.slice(4, 6)}.${+p.last_date.slice(6, 8)} · ${p.cnt}건${own.length ? '' : ' · 다른 색상'}` : '생산일지 없음'}</td>
+                            </tr>)
+                        })}
+                      </tbody>
+                    </table>
+                  </div>)
+              })()}
             </div>)
         })}
       </section>
