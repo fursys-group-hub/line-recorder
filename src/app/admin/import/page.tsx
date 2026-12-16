@@ -12,14 +12,15 @@ function StatusBadge({ s }: { s:string }) {
 
 export default function ImportPage() {
   const [planStatus,setPlanStatus]=useState('idle'); const [planRows,setPlanRows]=useState<any[]>([]); const [planMsg,setPlanMsg]=useState(''); const [planKind,setPlanKind]=useState<'assembly'|'process'|''>('')
-  const [auto,setAuto]=useState<{keys:string[];n:number}>()
+  const [fromFile,setFromFile]=useState<{rows:any[];n:number}>()
 
   async function parsePlans(file:File) {
     setPlanStatus('parsing'); setPlanMsg(''); setPlanKind('')
     try {
       const XLSX=await import('xlsx'); const buf=await file.arrayBuffer(); const wb=XLSX.read(buf,{type:'array',cellDates:true}); const ws=wb.Sheets[wb.SheetNames[0]]
       const raw:any[]=XLSX.utils.sheet_to_json(ws,{defval:null})
-      const toDate=(v:any)=>v?(v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10)):''
+      // 엑셀 날짜는 이 PC 시간대 자정으로 읽힘 → toISOString(UTC)을 쓰면 하루 앞당겨지므로 그 날짜 그대로 씀
+      const toDate=(v:any)=>v?(v instanceof Date?`${v.getFullYear()}-${String(v.getMonth()+1).padStart(2,'0')}-${String(v.getDate()).padStart(2,'0')}`:String(v).slice(0,10)):''
       // 가공 파일은 '부품코드' 컬럼, 조립 파일은 '품목코드' 컬럼으로 자동 구분
       const isProcess = raw.length>0 && raw.some(r=>r['부품코드'])
       let rows:any[]
@@ -40,7 +41,9 @@ export default function ImportPage() {
           pack_plan_date:toDate(r['포장계획일']), first_pack_date:toDate(r['최초포장계획일']),
           plan_qty:parseInt(r['계획량'])||0, partner:String(r['협력사']??'').trim(), shift:String(r['Shift']??'').trim(), lot_number:String(r['Lot번호']??'').trim(),
         })).filter(r=>r.item_code)
-        setPlanKind('assembly')
+        // 조립 계획은 아래 '계획 직접 입력' 칸으로 넘겨 BOM을 풀고 재공 가공 계획까지 같이 등록
+        setFromFile({rows,n:Date.now()}); setPlanStatus('done'); setPlanMsg(`조립 계획 ${rows.length}줄을 아래 'BOM 풀어 조립·가공 계획 만들기'로 넘겼어요 — 표를 확인하고 등록해 주세요`)
+        return
       }
       setPlanRows(rows); setPlanStatus('preview')
     } catch(e:any){ setPlanStatus('error'); setPlanMsg('파싱 오류: '+e.message) }
@@ -53,8 +56,6 @@ export default function ImportPage() {
     if(data.needsMigration){ await fetch('/api/st/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>null); data=await send() }   // 예전 DB: 계획 표 설정을 넣고 한 번 더
     if(data.ok){
       setPlanStatus('done'); setPlanMsg(`${data.inserted}건 등록 완료`)
-      // 조립 계획이면 그 단품들의 BOM을 이어서 가져옴 (아래 BOM 가져오기 칸이 BOM 없는 것만 골라 실행)
-      if(planKind==='assembly') setAuto({keys:Array.from(new Set(planRows.filter(r=>r.color_code).map(r=>`${r.item_code}::${r.color_code}`))),n:Date.now()})
     }
     else{ setPlanStatus('error'); setPlanMsg(data.error) }
   }
@@ -66,7 +67,7 @@ export default function ImportPage() {
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-3">
           <div className="w-8 h-8 bg-green-100 rounded-lg flex items-center justify-center text-green-700 text-sm font-bold">XL</div>
-          <div className="flex-1"><h2 className="text-sm font-medium text-gray-900">생산 계획 등록 <span className="text-xs font-normal text-gray-400">(조립·가공 자동 감지)</span></h2><p className="text-xs text-gray-400 mt-0.5">조립/가공 계획 .xls·.xlsx 파일 업로드 — 부품코드 유무로 자동 구분</p></div>
+          <div className="flex-1"><h2 className="text-sm font-medium text-gray-900">생산 계획 등록 <span className="text-xs font-normal text-gray-400">(조립·가공 자동 감지)</span></h2><p className="text-xs text-gray-400 mt-0.5">조립/가공 계획 .xls·.xlsx 파일 업로드 — 부품코드 유무로 자동 구분. 조립 계획은 BOM을 풀어 재공 가공 계획까지 만들어요</p></div>
           {planKind&&(planStatus==='preview'||planStatus==='uploading')&&<span className={`text-xs px-2 py-0.5 rounded font-medium ${planKind==='process'?'bg-orange-50 text-orange-700':'bg-green-50 text-green-700'}`}>{planKind==='process'?'가공':'조립'}</span>}
           <StatusBadge s={planStatus} />
         </div>
@@ -112,8 +113,8 @@ export default function ImportPage() {
         </div>
       </div>
 
-      <QuickPlan />
-      <BomApi auto={auto} />
+      <QuickPlan fromFile={fromFile} />
+      <BomApi />
     </div>
   )
 }

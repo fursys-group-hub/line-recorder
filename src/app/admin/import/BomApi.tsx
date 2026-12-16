@@ -81,7 +81,7 @@ export default function BomApi({ auto }: { auto?: { keys: string[]; n: number } 
       <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-3">
         <div className="w-8 h-8 bg-indigo-100 rounded-lg flex items-center justify-center text-indigo-700 text-xs font-bold">API</div>
         <div className="flex-1"><h2 className="text-sm font-medium text-gray-900">BOM 가져오기 — ERP 통합BOM 조회</h2>
-          <p className="text-xs text-gray-400 mt-0.5">단품·색상마다 ERP BOM을 받아 현장 화면 부품 목록을 갱신해요. 1레벨(단품 바로 아래 구성품)만 넣고, ERP에 없는 자재는 지워요. 조립 계획을 등록하면 BOM이 없는 단품은 자동으로 가져와요.</p></div>
+          <p className="text-xs text-gray-400 mt-0.5">단품·색상마다 ERP BOM을 받아 현장 화면 부품 목록을 갱신해요. 1레벨(단품 바로 아래 구성품)만 넣고, ERP에 없는 자재는 지워요. 조립 계획(파일·직접 입력)을 올리면 BOM은 자동으로 받아요 — 여기는 따로 다시 받을 때 써요.</p></div>
       </div>
       <div className="p-5 space-y-3">
         {!info ? <p className="text-sm text-gray-400">사업장 목록 불러오는 중…</p> : !info.ok ? (

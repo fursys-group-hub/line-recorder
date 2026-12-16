@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react'
 
 // 계획 직접 입력: 단품코드·색상·생산일자·수량 → ERP BOM을 풀어 조립 계획 + 1레벨 재공품의 가공 계획을 만들고 등록
 // (재공 BOM도 같이 받아 두어 현장 화면에서 가공 계획을 골라도 불량 자재가 나옴)
-type Row = { kind: '조립' | '가공'; item_code: string; color_code: string; item_name: string; production_line: string; pack_plan_date: string; plan_qty: number; lead?: string }
+// fromFile: 위 '생산 계획 등록'에 올린 조립 계획 파일 줄 — 같은 방식으로 BOM을 풀고, 조립 줄은 파일의 라인·Lot·Shift 등을 그대로 씀
+type Row = { kind: '조립' | '가공'; item_code: string; color_code: string; item_name: string; production_line: string; pack_plan_date: string; plan_qty: number; lead?: string; [k: string]: any }
+type Good = { code: string; color: string; date: string; qty: number; base?: any }
 const FAIL = { ok: false, kind: '연결 실패', error: '서버에 닿지 못했어요' }
 const post = (url: string, body: any) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => FAIL)
 
@@ -23,7 +25,7 @@ function workdaysBefore(ymd: string, n: number) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-export default function QuickPlan() {
+export default function QuickPlan({ fromFile }: { fromFile?: { rows: any[]; n: number } }) {
   const [stores, setStores] = useState<{ code: string; name: string }[]>([])
   const [store, setStore] = useState('')
   const [text, setText] = useState('')
@@ -31,6 +33,7 @@ export default function QuickPlan() {
   const [log, setLog] = useState<string[]>([])
   const [rows, setRows] = useState<Row[]>([])
   const [done, setDone] = useState('')
+  const [file, setFile] = useState<Good[] | null>(null)
 
   useEffect(() => {
     fetch('/api/admin/bom-api', { cache: 'no-store' }).then(r => r.json()).catch(() => FAIL).then(d => {
@@ -48,7 +51,17 @@ export default function QuickPlan() {
     const d = toDate(date ?? ''), q = Number(String(qty ?? '').replace(/,/g, ''))
     return code && color && d && q > 0 ? { code: code.toUpperCase(), color: color.toUpperCase(), date: d, qty: q } : { bad: l }
   })
-  const good = parsed.filter((p: any) => !p.bad) as { code: string; color: string; date: string; qty: number }[]
+  const good: Good[] = file ?? (parsed.filter((p: any) => !p.bad) as Good[])
+
+  // 조립 계획 파일이 넘어오면 그 줄로 바꾸고 바로 BOM을 풂 (사업장을 아직 안 골랐으면 고른 뒤 버튼으로)
+  useEffect(() => {
+    if (!fromFile) return
+    const g = fromFile.rows.filter(r => r.item_code && r.color_code && r.pack_plan_date && r.plan_qty > 0)
+      .map(r => ({ code: String(r.item_code).toUpperCase(), color: String(r.color_code).toUpperCase(), date: r.pack_plan_date, qty: r.plan_qty, base: r }))
+    setFile(g); setText(''); setRows([]); setDone(''); setLog([])
+    document.getElementById('quick-plan')?.scrollIntoView({ behavior: 'smooth' })
+    if (store) expand(g)
+  }, [fromFile?.n])   // eslint-disable-line react-hooks/exhaustive-deps
   const bad = parsed.filter((p: any) => p.bad).map((p: any) => p.bad as string)
 
   async function bom(item_code: string, color_code: string) {
@@ -60,7 +73,7 @@ export default function QuickPlan() {
     return d
   }
 
-  async function expand() {
+  async function expand(good: Good[]) {
     if (!store || !good.length) return
     localStorage.setItem('lr_bom_store', store)
     setBusy(true); setRows([]); setDone(''); const out: string[] = []; setLog(out)
@@ -93,39 +106,43 @@ export default function QuickPlan() {
     for (const x of ln.leads ?? []) if (x.hours == null) say(`△ 재공 ${x.code} / ${x.color} 리드타임 — ${x.error ?? '없음'} (가공 날짜를 조립일로 둠, 표에서 고쳐 주세요)`)
     // 4) 계획 줄 만들기 — 같은 날 같은 재공은 수량을 합침
     const plan = new Map<string, Row>()
-    for (const g of good) {
+    good.forEach((g, i) => {
       const it = items.get(`${g.code}::${g.color}`)
-      if (!it) continue
       const l = lineOf.get(`${g.code}::${g.color}`)
-      plan.set(`${g.code}::${g.color}::${g.date}`, { kind: '조립', item_code: g.code, color_code: g.color, item_name: it.name || l?.name || '', production_line: l?.line ?? '', pack_plan_date: g.date,
-        plan_qty: (plan.get(`${g.code}::${g.color}::${g.date}`)?.plan_qty ?? 0) + g.qty })
-      for (const w of it.wips) {
+      if (g.base) {   // 파일 줄: BOM을 못 풀어도 조립 계획은 그대로 등록. Lot이 다를 수 있어 줄마다 따로
+        plan.set(`f${i}`, { ...g.base, kind: '조립', item_code: g.code, color_code: g.color, item_name: g.base.item_name || it?.name || l?.name || '', production_line: g.base.production_line || l?.line || '' })
+      } else {
+        if (!it) return
+        plan.set(`${g.code}::${g.color}::${g.date}`, { kind: '조립', item_code: g.code, color_code: g.color, item_name: it.name || l?.name || '', production_line: l?.line ?? '', pack_plan_date: g.date,
+          plan_qty: (plan.get(`${g.code}::${g.color}::${g.date}`)?.plan_qty ?? 0) + g.qty })
+      }
+      for (const w of it?.wips ?? []) {
         const h = leadOf.get(`${w.code}::${w.color}`)?.hours as number | null | undefined
         const days = h ? Math.ceil(h / 8) : 0
         const date = days ? workdaysBefore(g.date, days) : g.date
         const k = `${w.code}::${w.color}::${date}`
         plan.set(k, { kind: '가공', item_code: w.code, color_code: w.color, item_name: w.name, production_line: equipOf.get(w.code) ?? '', pack_plan_date: date,
-          plan_qty: (plan.get(k)?.plan_qty ?? 0) + g.qty * w.qty, lead: h == null ? '리드타임 없음' : `${h}h → ${days}일 전` })
+          plan_qty: (plan.get(k)?.plan_qty ?? 0) + g.qty * w.qty, lead: h == null ? '리드타임 없음' : `${h}h → ${days}일 전`, ...(g.base ? { lot_number: 'BOM 전개' } : {}) })
       }
-    }
+    })
     setRows(Array.from(plan.values()))
     setBusy(false)
   }
 
   async function register() {
     setBusy(true)
-    const body = rows.map(({ lead, ...r }) => ({ ...r, lot_number: '직접입력' }))
+    const body = rows.map(({ lead, kind, ...r }) => ({ ...r, lot_number: r.lot_number || '직접입력' }))
     let d = await post('/api/admin/import-plans', body)
     if (d.needsMigration) { await post('/api/st/setup', {}); d = await post('/api/admin/import-plans', body) }   // 예전 DB: 계획 표 설정을 넣고 한 번 더
     setBusy(false)
-    if (d.ok) { setDone(`✓ 계획 ${rows.length}건 등록 (조립 ${rows.filter(r => r.kind === '조립').length} · 가공 ${rows.filter(r => r.kind === '가공').length}) — 이미 같은 날 직접 넣은 계획은 건너뜀`); setRows([]) }
+    if (d.ok) { setDone(`✓ 계획 ${rows.length}건 등록 (조립 ${rows.filter(r => r.kind === '조립').length} · 가공 ${rows.filter(r => r.kind === '가공').length}) — 이미 등록된 같은 계획(같은 날·Lot)은 건너뜀`); setRows([]); setFile(null) }
     else setDone(`✗ ${d.error}`)
   }
 
   const edit = (i: number, f: Partial<Row>) => setRows(rows.map((r, j) => j === i ? { ...r, ...f } : r))
 
   return (
-    <div className="bg-white rounded-xl shadow-sm overflow-hidden">
+    <div id="quick-plan" className="bg-white rounded-xl shadow-sm overflow-hidden">
       <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-3">
         <div className="w-8 h-8 bg-amber-100 rounded-lg flex items-center justify-center text-amber-700 text-xs font-bold">입력</div>
         <div className="flex-1"><h2 className="text-sm font-medium text-gray-900">계획 직접 입력 — BOM을 풀어 조립·가공 계획 만들기</h2>
@@ -137,10 +154,15 @@ export default function QuickPlan() {
             <option value="">— 사업장을 골라 주세요 —</option>
             {stores.map(s => <option key={s.code} value={s.code}>{s.name} ({s.code})</option>)}
           </select></label>
-        <label className="text-xs text-gray-600 block">단품코드 · 색상 · 생산일자 · 수량 <span className="text-gray-400">(한 줄에 하나 · 엑셀에서 네 칸을 복사해 붙여넣어도 돼요 · 예: CH0015 453F 2026-12-20 30)</span>
-          <textarea value={text} onChange={e => setText(e.target.value)} rows={4} className="mt-1 w-full border rounded p-2 font-mono text-sm" placeholder={'CH0015\t453F\t2026-12-20\t30'} /></label>
-        {bad.length > 0 && <p className="text-xs text-amber-700">형식이 안 맞아 빼는 줄 {bad.length}개: {bad.slice(0, 3).join(' | ')}{bad.length > 3 ? ' …' : ''}</p>}
-        <button onClick={expand} disabled={busy || !store || !good.length} className="px-4 py-2 rounded-lg text-sm text-white bg-amber-600 disabled:bg-gray-300">{busy && !rows.length ? 'BOM 푸는 중…' : `${good.length}줄 BOM 풀기`}</button>
+        {file ? (
+          <div className="text-sm bg-green-50 border border-green-200 rounded-lg px-3 py-2 flex items-center gap-3">
+            <span>조립 계획 파일 <b>{file.length}줄</b> — BOM을 풀어 조립 계획 + 재공 가공 계획을 만들어요 (조립 줄은 파일의 라인·Lot 그대로)</span>
+            <button onClick={() => { setFile(null); setRows([]); setLog([]) }} className="ml-auto text-xs text-gray-500 underline">파일 줄 지우고 직접 입력</button>
+          </div>
+        ) : <label className="text-xs text-gray-600 block">단품코드 · 색상 · 생산일자 · 수량 <span className="text-gray-400">(한 줄에 하나 · 엑셀에서 네 칸을 복사해 붙여넣어도 돼요 · 예: CH0015 453F 2026-12-20 30)</span>
+          <textarea value={text} onChange={e => setText(e.target.value)} rows={4} className="mt-1 w-full border rounded p-2 font-mono text-sm" placeholder={'CH0015\t453F\t2026-12-20\t30'} /></label>}
+        {!file && bad.length > 0 && <p className="text-xs text-amber-700">형식이 안 맞아 빼는 줄 {bad.length}개: {bad.slice(0, 3).join(' | ')}{bad.length > 3 ? ' …' : ''}</p>}
+        <button onClick={() => expand(good)} disabled={busy || !store || !good.length} className="px-4 py-2 rounded-lg text-sm text-white bg-amber-600 disabled:bg-gray-300">{busy && !rows.length ? 'BOM 푸는 중…' : `${good.length}줄 BOM 풀기`}</button>
         {log.length > 0 && <div className="text-xs text-gray-600 bg-gray-50 rounded p-2 max-h-40 overflow-auto">{log.map((l, i) => <div key={i}>{l}</div>)}</div>}
         {rows.length > 0 && (
           <div>
