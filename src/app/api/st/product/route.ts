@@ -24,9 +24,13 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: true, products: rows })
     }
     const wage = Number((await pool.query(`select value from st_setting where key = 'wage_rate'`)).rows[0]?.value) || 6.62
+    // 색상별 사용구분(사별단품마스터: 사용/개발/단종). 처음 열 때는 '사용' 색상 중 공정 행이 가장 많은 것
     const colors = (await pool.query(
-      `select product_color, count(*)::int as procs from st_product_proc where product_code = $1 group by product_color order by product_color`, [code])).rows
-    if (!color || !colors.some((c: any) => c.product_color === color)) color = colors.reduce((a: any, c: any) => (!a || c.procs > a.procs ? c : a), null)?.product_color ?? ''   // 공정 행이 가장 많은 색상 먼저
+      `select pp.product_color, count(*)::int as procs, max(u.use_kind) as use_kind
+       from st_product_proc pp left join st_color_use u on u.item_code = pp.product_code and u.color = pp.product_color
+       where pp.product_code = $1 group by pp.product_color order by pp.product_color`, [code])).rows
+    const rank = (c: any) => (c.use_kind === '사용' ? 1e6 : 0) + c.procs
+    if (!color || !colors.some((c: any) => c.product_color === color)) color = colors.reduce((a: any, c: any) => (!a || rank(c) > rank(a) ? c : a), null)?.product_color ?? ''
     const meta = (await pool.query(`select series, item_name from st_code_series where item_code = $1`, [code])).rows[0] ?? null
     const procs = (await pool.query(
       `select pp.proc_code, p.proc_name, p.kind, pp.qty::float8 as qty, pp.unit_price::float8 as unit_price,

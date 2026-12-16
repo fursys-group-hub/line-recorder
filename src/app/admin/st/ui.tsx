@@ -91,6 +91,7 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
   const [reg, setReg] = useState<{ p: any; target: string | null; erp: { n: number | null; sec: number | null; man: number | null } } | null>(null)   // 공정 ST 등록 입력 창
   async function load(c = '') { const r = await api(`/api/st/product?code=${encodeURIComponent(code)}&color=${encodeURIComponent(c)}`); setD(r) }
   useEffect(() => { load('') }, [code])
+  const [useF, setUseF] = useState<string | null>(null)   // 색상 거르기: 사용 / 개발 / 단종 / 전체 (처음엔 '사용' 색상이 있으면 사용)
   if (!d) return <div className="bg-white rounded-xl p-5 shadow-sm text-sm text-gray-400">불러오는 중…</div>
   if (!d.ok) return <div className="bg-white rounded-xl p-5 shadow-sm text-sm text-red-500">{d.error ?? '불러오지 못했어요'}</div>
   const assembly: St[] = d.assembly, procSt: St[] = d.procSt, records: Rec[] = d.records
@@ -128,11 +129,22 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
           <span className="text-sm text-gray-500">{d.product_name} · 시리즈 {d.series ?? '—'}</span>
           {missing ? <span className="text-sm text-red-600 font-medium">ST 없음 {missing}개</span> : <span className="text-sm text-green-700 font-medium">모든 공정 ST 있음</span>}
         </div>
-        {d.colors.length > 1 && (
-          <div className="flex flex-wrap gap-1 mt-2 items-center"><span className="text-xs text-gray-500 mr-1">색상</span>
-            {d.colors.map((c: any) => <button key={c.product_color} onClick={() => load(c.product_color)}
-              className={`text-xs border rounded-full px-2 py-0.5 font-mono ${c.product_color === d.color ? 'bg-indigo-500 text-white border-indigo-500' : 'border-gray-200'}`}>{c.product_color || '(없음)'}</button>)}
-          </div>)}
+        {d.colors.length > 1 && (() => {
+          // 사용구분(사별단품마스터): 사용 / 개발 / 단종. 개발·단종은 생산일지가 없는 경우가 많아 처음엔 '사용'만
+          const kinds = ['사용', '개발', '단종'].filter(k => d.colors.some((c: any) => c.use_kind === k))
+          const f = useF ?? (kinds.includes('사용') ? '사용' : '전체')
+          const shown = d.colors.filter((c: any) => f === '전체' || c.use_kind === f || c.product_color === d.color)
+          return (
+            <div className="flex flex-wrap gap-1 mt-2 items-center"><span className="text-xs text-gray-500 mr-1">색상</span>
+              {kinds.length > 0 && <span className="inline-flex rounded-lg border border-gray-200 overflow-hidden mr-2">
+                {['사용', '개발', '단종', '전체'].filter(k => k === '전체' || kinds.includes(k)).map(k => (
+                  <button key={k} onClick={() => setUseF(k)} className={`text-xs px-2 py-0.5 ${f === k ? 'bg-gray-800 text-white' : 'bg-white text-gray-600'}`}>
+                    {k} {k === '전체' ? d.colors.length : d.colors.filter((c: any) => c.use_kind === k).length}</button>))}
+              </span>}
+              {shown.map((c: any) => <button key={c.product_color} onClick={() => load(c.product_color)} title={c.use_kind ?? '사용구분 모름 (사별단품마스터에 없음)'}
+                className={`text-xs border rounded-full px-2 py-0.5 font-mono ${c.product_color === d.color ? 'bg-indigo-500 text-white border-indigo-500' : c.use_kind === '단종' ? 'border-gray-200 text-gray-400 line-through' : c.use_kind === '개발' ? 'border-amber-300 text-amber-800' : 'border-gray-200'}`}>{c.product_color || '(없음)'}</button>)}
+            </div>)
+        })()}
         {!d.procs.length && <p className="text-xs text-amber-700 mt-2">가공비 데이터에 이 단품이 없어요 (신제품이거나 가공비 CSV 미반영). 조립 ST와 기록만 보여요.</p>}
       </div>
 

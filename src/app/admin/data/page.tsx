@@ -122,13 +122,13 @@ function MasterImport() {
       const wb = XLSX.read(buf, { type: 'array' })
       sheets = wb.SheetNames.map(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' }) as any[][])
     } else sheets = [parseDelimited(decodeFile(buf))]   // 데이터링크 CSV (UTF-8/UTF-16/EUC-KR)
-    const out: [string, string][] = []
+    const out: [string, string, string, string][] = []
     for (const rows of sheets) {
       const clean = (x: any) => String(x).replace(/^﻿/, '').trim()
       const hi = rows.slice(0, 10).findIndex(r => r.some(x => clean(x) === '단품코드') && r.some(x => clean(x) === '상/제품구분'))
       if (hi < 0) continue
-      const h = rows[hi].map(clean), c = h.indexOf('단품코드'), t = h.indexOf('상/제품구분')
-      for (const r of rows.slice(hi + 1)) if (r[c] && r[t]) out.push([String(r[c]).trim(), String(r[t]).trim()])
+      const h = rows[hi].map(clean), c = h.indexOf('단품코드'), t = h.indexOf('상/제품구분'), col = h.indexOf('단품색상'), u = h.indexOf('사용구분')
+      for (const r of rows.slice(hi + 1)) if (r[c] && r[t]) out.push([String(r[c]).trim(), String(r[t]).trim(), col >= 0 ? String(r[col] ?? '').trim() : '', u >= 0 ? String(r[u] ?? '').trim() : ''])
     }
     if (!out.length) { setBusy(false); setMsg('단품코드·상/제품구분 열을 찾지 못했어요. 사별단품마스터목록 파일인지 확인해 주세요'); return }
     for (let i = 0; i < out.length; i += 20000) {
@@ -146,7 +146,7 @@ function MasterImport() {
       <div className="text-sm font-semibold mb-2">④ 사별단품마스터목록 <span className="text-xs text-gray-400 font-normal">데이터링크 · 신제품이 생길 때</span></div>
       <label className={`inline-block text-white rounded-lg px-4 py-2 text-sm cursor-pointer ${busy ? 'bg-gray-400' : 'bg-indigo-500'}`}>사별단품마스터 CSV 올리기
         <input type="file" accept=".xlsx,.xls,.csv" onChange={onFile} disabled={busy} className="hidden" /></label>
-      <p className="text-xs text-gray-500 mt-1">데이터링크에서 받은 시디즈 사별단품마스터목록의 <b>상/제품구분</b>을 읽어, 시리즈별 ST 점검표에서 <b>제품</b>만 세요 (상품은 제외). 올릴 때마다 전체를 바꿔요.</p>
+      <p className="text-xs text-gray-500 mt-1">데이터링크에서 받은 시디즈 사별단품마스터목록의 <b>상/제품구분</b>을 읽어, 시리즈별 ST 점검표에서 <b>제품</b>만 세요 (상품은 제외). <b>단품색상·사용구분</b>(사용/개발/단종)도 받아 단품별 ST에서 색상을 거를 수 있어요. 올릴 때마다 전체를 바꿔요.</p>
       {msg && <p className="text-xs text-gray-700 mt-1">{msg}</p>}
     </div>
   )

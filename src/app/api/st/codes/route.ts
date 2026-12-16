@@ -90,7 +90,11 @@ export async function PUT(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const rows: any[] = Array.isArray(body.rows) ? body.rows : []
   const m = new Map<string, string>()
+  // [단품코드, 상/제품구분, 단품색상?, 사용구분?] — 색상·사용구분이 있으면 단품·색상별 사용구분도 저장
+  const use = new Map<string, [string, string, string]>()
   for (const r of rows) {
+    const full = String(r?.[0] ?? '').trim().toUpperCase(), col = String(r?.[2] ?? '').trim().toUpperCase(), u = String(r?.[3] ?? '').trim()
+    if (full && full.length <= 60 && col && col.length <= 30 && u && u.length <= 20) use.set(`${full}::${col}`, [full, col, u])
     const code = baseCode(String(r?.[0] ?? '')), type = String(r?.[1] ?? '').trim()
     if (!/^[A-Z0-9]{2,30}$/.test(code) || !type || type.length > 20) continue
     if (m.get(code) !== '제품') m.set(code, type)
@@ -100,7 +104,13 @@ export async function PUT(req: NextRequest) {
   const client = await pool.connect()
   try {
     await client.query('begin')
-    if (body.reset) await client.query('delete from st_item_type')
+    if (body.reset) { await client.query('delete from st_item_type'); if (use.size) await client.query('delete from st_color_use') }
+    if (use.size) {
+      const u = Array.from(use.values())
+      await client.query(
+        `insert into st_color_use (item_code, color, use_kind) select * from unnest($1::text[], $2::text[], $3::text[])
+         on conflict (item_code, color) do update set use_kind = excluded.use_kind`, [u.map(x => x[0]), u.map(x => x[1]), u.map(x => x[2])])
+    }
     await client.query(
       `insert into st_item_type (item_code, prod_type)
        select c, t from unnest($1::text[], $2::text[]) as x(c, t)

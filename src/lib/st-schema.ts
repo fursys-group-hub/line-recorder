@@ -261,4 +261,12 @@ create table if not exists st_product_pack (
   updated_at   timestamptz default now(),
   primary key (product_code, color, line)
 );
+
+-- 23) 단품·색상별 사용구분 (사별단품마스터 TII0040: 사용 / 개발 / 단종) — 단품별 ST 색상 거르기
+create table if not exists st_color_use (
+  item_code  text not null,
+  color      text not null,
+  use_kind   text not null,
+  primary key (item_code, color)
+);
 `
