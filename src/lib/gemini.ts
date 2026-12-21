@@ -5,8 +5,19 @@
 export type AiRow = {
   cycle: number; wp_no: number; wp_name: string; seq: number; element_name: string
   start_sec: number; end_sec: number; waste: string; value_class: 'VA' | 'BVA' | 'NVA'; prep: string; note: string
+  diff?: number[]; diff_note?: string   // 조립 난이도 [Human, 방향, Align, Handling, 치공구] 1~5 (0 = 판단 못 함)
 }
-export type AiResult = { cycles: { cycle: number; complete: boolean; note: string }[]; rows: AiRow[]; summary: string }
+type AiDiff = { wp_no: number; seq: number; human: number; direction: number; align: number; handling: number; tool: number; reason?: string }
+export type AiResult = { cycles: { cycle: number; complete: boolean; note: string }[]; rows: AiRow[]; summary: string; difficulty?: AiDiff[] }
+
+// 조립 난이도 Index (조립난이도 분석 v3, 재질 제외) — 요소작업마다 항목별 1~5
+export const DIFF_KEYS = ['Human', '방향', 'Align', 'Handling', '치공구'] as const
+const DIFF_GUIDE = `[조립 난이도 Index — 요소작업마다 항목별 1~5단계, 영상으로 판단이 안 되면 0]
+Human: 1 손가락/손목 · 2 팔꿈치 · 3 어깨/허리 사용 · 4 Turn 동작 · 5 보행(2보 이상)
+방향: 1 위에서 · 2 앞에서 · 3 옆에서 · 4 이중방향 or 시야 가림 · 5 밑에서 or 접근 방해
+Align: 1 자동 or 개략 Align · 2 코너부 or Hole Align · 3 평면, 한변 Guide Line · 4 평면, 양변 Guide Line · 5 외관물 Guide Line 없음
+Handling: 1 한손 · 2 두손 · 3 허리 사용 · 4 중량물(Hoist) · 5 2인작업
+치공구: 1 사용 안 함 · 2 전용 Jig 사용 · 3 치공구 사용 · 4 치공구(숙련도 필요) · 5 복수 치공구 사용`
 
 export const DEFAULT_MODEL = 'gemini-2.5-pro'
 
@@ -33,7 +44,10 @@ ${known}
 6. prep: 내준비 / 외준비 / 조정시간 중 하나.
 7. note: 화면이 가려진 구간, 확인이 필요한 부분, 섞여 있는 동작 등을 짧게.
 8. cycles: 회차마다 처음부터 끝까지 다 찍혔는지(complete)와 메모.
-9. summary: 회차별 WP 합계 비교와 개선 포인트를 5줄 이내 한국어로.`
+9. summary: 회차별 WP 합계 비교와 개선 포인트를 5줄 이내 한국어로.
+10. difficulty: 요소작업(WP·순번)마다 한 번씩, 아래 기준으로 조립 난이도를 매기고 reason에 근거와 개선 Point를 짧게 쓰세요. 여러 회차에서 보이면 가장 잘 보이는 회차로 판단하세요.
+
+${DIFF_GUIDE}`
 }
 
 const SCHEMA = {
@@ -53,6 +67,17 @@ const SCHEMA = {
       },
     },
     summary: { type: 'STRING' },
+    difficulty: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          wp_no: { type: 'INTEGER' }, seq: { type: 'INTEGER' }, human: { type: 'INTEGER' }, direction: { type: 'INTEGER' },
+          align: { type: 'INTEGER' }, handling: { type: 'INTEGER' }, tool: { type: 'INTEGER' }, reason: { type: 'STRING' },
+        },
+        required: ['wp_no', 'seq', 'human', 'direction', 'align', 'handling', 'tool'],
+      },
+    },
   },
   required: ['cycles', 'rows'],
 }
@@ -95,6 +120,12 @@ function tidy(result: AiResult): AiResult {
   if (!Array.isArray(result.cycles) || !result.cycles.length)
     result.cycles = Array.from(new Set(result.rows.map(r => r.cycle))).sort((a, b) => a - b).map(c => ({ cycle: c, complete: true, note: '' }))
   result.summary = result.summary ?? ''
+  // 난이도는 요소작업(WP·순번)마다 한 번 → 모든 회차의 같은 요소작업 줄에 붙임
+  const lv = (v: unknown) => { const n = Math.round(Number(v)); return n >= 1 && n <= 5 ? n : 0 }
+  for (const d of Array.isArray(result.difficulty) ? result.difficulty : []) {
+    const diff = [d.human, d.direction, d.align, d.handling, d.tool].map(lv)
+    for (const r of result.rows) if (r.wp_no === Number(d.wp_no) && r.seq === Number(d.seq)) { r.diff = diff; r.diff_note = String(d.reason ?? '').slice(0, 300) }
+  }
   return result
 }
 
@@ -110,6 +141,8 @@ ${prompt(o)}
 첫 줄에 머리글, 그 아래 요소작업 한 줄씩. 칸은 | 로 구분하고 시작초·완료초는 영상 시작부터의 초(정수). 회차·WP·순번 칸은 숫자만.
 회차|WP|WP이름|순번|요소작업|시작초|완료초|낭비요소|가치|준비|메모
 칸 안에는 | 와 ~ 를 쓰지 마세요 (범위는 "8-10초"처럼).
+요소작업 줄 다음에, 요소작업(WP·순번)마다 한 줄씩 조립 난이도를 같은 코드 블록에 쓰세요 (회차마다 반복하지 말고 한 번만, 각 칸은 1~5 숫자, 판단 못 하면 0).
+난이도|WP|순번|Human|방향|Align|Handling|치공구|근거·개선Point
 코드 블록 마지막 줄에 "요약:" 으로 시작하는 summary를 쓰세요.`
 }
 
@@ -124,7 +157,7 @@ export function parseManual(text: string): AiResult {
     try { j = JSON.parse(t) } catch { throw new Error('JSON을 읽지 못했어요 — 결과 전체를 그대로 붙여넣어 주세요') }
     return tidy(j)
   }
-  const rows: AiRow[] = []; let summary = ''
+  const rows: AiRow[] = []; let summary = ''; const difficulty: AiDiff[] = []
   for (const raw of t.split(/\r?\n/)) {
     const tr = raw.trim()
     const line = tr.startsWith('|') ? tr.slice(1).replace(/\|$/, '') : tr   // 마크다운 표(| … |)만 양끝 | 를 뗌 — 메모가 빈 줄 끝의 | 는 칸 구분이라 그대로
@@ -132,6 +165,10 @@ export function parseManual(text: string): AiResult {
     if (!line || line.startsWith('#') || /^[-|:\s]+$/.test(line)) continue
     const c = line.split('|').map(x => x.trim())
     const num = (v: string) => Number((v.match(/\d+/) ?? [''])[0])          // 'WP2' · '1회차' 처럼 글자가 붙어도 숫자만
+    if (c[0] === '난이도') {   // 난이도|WP|순번|Human|방향|Align|Handling|치공구|근거
+      if (num(c[1]) && num(c[2])) difficulty.push({ wp_no: num(c[1]), seq: num(c[2]), human: num(c[3]), direction: num(c[4]), align: num(c[5]), handling: num(c[6]), tool: num(c[7]), reason: c.slice(8).join(' | ') })
+      continue
+    }
     if (c.length < 10 || !num(c[0])) continue                          // 머리글·설명 줄 건너뜀
     const w = c.length >= 11 ? c : [c[0], c[1], `WP${num(c[1])}`, ...c.slice(2)]
     const vc = (w[8] || '').toUpperCase()
@@ -140,5 +177,5 @@ export function parseManual(text: string): AiResult {
       prep: w[9] || '', note: w.slice(10).join(' | ') })
   }
   if (!rows.length) throw new Error('요소작업 줄을 찾지 못했어요 — "회차|WP|WP이름|순번|요소작업|시작초|완료초|…" 형식인지 확인해 주세요')
-  return tidy({ cycles: [], rows, summary })
+  return tidy({ cycles: [], rows, summary, difficulty })
 }

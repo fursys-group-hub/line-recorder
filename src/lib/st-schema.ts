@@ -274,4 +274,8 @@ create table if not exists st_color_use (
 --     예: ETHW001274-R000 SG = [1층]중심봉 포장(70G, SG), WGR = [2층]중심봉 포장(70G, WGR, BK스핀들 사양)
 alter table st_product_proc add column if not exists proc_color text;
 alter table st_product_proc add column if not exists proc_name text;
+
+-- 25) 요소작업 조립 난이도 (Human·방향·Align·Handling·치공구 각 1~5, 0 = 판단 못 함) + 근거·개선 Point
+alter table st_element add column if not exists diff smallint[];
+alter table st_element add column if not exists diff_note text;
 `

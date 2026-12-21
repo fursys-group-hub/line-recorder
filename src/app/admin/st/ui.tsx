@@ -4,7 +4,28 @@ import { Field, SearchSelect, TextBox, optsOf, lineGroup } from '../filters'
 import { balance, crewCycle, isCustomCode, parseVideos } from '@/lib/st'
 
 // ───────────────────────── 공통 ─────────────────────────
-export type El = { seq?: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null; value_class?: string | null }
+export type El = { seq?: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null; value_class?: string | null; diff?: number[] | null; diff_note?: string | null }
+
+// 조립 난이도 (조립난이도 분석 v3, 재질 제외): 요소작업마다 5항목 1~5, 0 = 판단 못 함
+const DIFF = [
+  { k: 'Human', s: 'H', lv: ['손가락/손목', '팔꿈치', '어깨/허리 사용', 'Turn 동작', '보행(2보 이상)'] },
+  { k: '방향', s: '방', lv: ['위에서', '앞에서', '옆에서', '이중방향 or 시야 가림', '밑에서 or 접근 방해'] },
+  { k: 'Align', s: 'A', lv: ['자동 or 개략 Align', '코너부 or Hole Align', '평면, 한변 Guide Line', '평면, 양변 Guide Line', '외관물 Guide Line 없음'] },
+  { k: 'Handling', s: 'Hd', lv: ['한손', '두손', '허리 사용', '중량물(Hoist)', '2인작업'] },
+  { k: '치공구', s: '치', lv: ['사용 안 함', '전용 Jig 사용', '치공구 사용', '치공구(숙련도 필요)', '복수 치공구 사용'] },
+]
+const diffAvg = (d?: number[] | null) => { const v = (d ?? []).filter(x => x > 0); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null }
+const diffTip = (d?: number[] | null, note?: string | null) => (d ?? []).map((x, i) => `${DIFF[i].k}: ${x ? `${x} ${DIFF[i].lv[x - 1]}` : '판단 못 함'}`).join('\n') + (note ? `\n— ${note}` : '')
+/** 난이도 5칸 + 평균. 4 이상은 빨강 */
+function DiffCell({ d, note }: { d?: number[] | null; note?: string | null }) {
+  if (!d?.some(x => x > 0)) return <span className="text-xs text-gray-300">—</span>
+  const a = diffAvg(d)!
+  return (
+    <span className="inline-flex items-center gap-0.5 text-[11px] tabular-nums whitespace-nowrap" title={diffTip(d, note)}>
+      {d.map((x, i) => <span key={i} className={`w-4 text-center rounded ${x >= 4 ? 'bg-red-100 text-red-700 font-semibold' : x === 3 ? 'bg-amber-50 text-amber-800' : x ? 'bg-gray-100 text-gray-600' : 'text-gray-300'}`}>{x || '·'}</span>)}
+      <span className={`ml-1 font-semibold ${a >= 3 ? 'text-red-700' : 'text-gray-700'}`}>{a.toFixed(1)}</span>
+    </span>)
+}
 export type Bal = { headcount: number; assign: number[]; cycle_sec: number | null; status: string; note: string | null; version_id: number; updated_at: string }
 export type St = {
   st_code: string; kind: string; name: string | null; line: string | null; line_code: string | null; product_codes: string[]; series: string[]
@@ -599,7 +620,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
       <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 확정했던 인원별 편성은 '요소작업 바뀜 — 다시 확정'으로 표시돼요 (오늘 현황에도 떠요).</p>
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '측정값 (누르면 제외)', '정미(초)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '측정값 (누르면 제외)', '정미(초)', '난이도 H·방·A·Hd·치 (1~5)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
           <tbody>
             {rows.map((e, i) => (
               <tr key={i} className="border-t border-gray-100">
@@ -609,6 +630,13 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
                 <td className="px-1 py-1"><input value={e.element_name} onChange={ev => upd(i, { element_name: ev.target.value })} className="w-full min-w-[220px] border border-gray-200 rounded px-1 py-0.5" /></td>
                 <td className="px-2 py-1 text-xs whitespace-nowrap">{e.meas.map((m, k) => <button key={k} onClick={() => toggle(i, k)} className={`mr-1 px-1 rounded ${e.meas_excluded[k] ? 'line-through text-gray-300' : 'hover:bg-gray-100'}`}>{f1(m)}</button>)}</td>
                 <td className="px-1 py-1"><input type="number" step="0.1" min={0} value={e.sec} onChange={ev => upd(i, { sec: Number(ev.target.value), meas: [Number(ev.target.value)], meas_excluded: [false] })} className="w-20 border border-gray-200 rounded px-1 py-0.5 text-right" /></td>
+                <td className="px-1 py-1 whitespace-nowrap" title={diffTip(e.diff ?? [0, 0, 0, 0, 0], e.diff_note)}>
+                  {DIFF.map((x, k) => { const v = e.diff?.[k] ?? 0; return (
+                    <select key={k} value={v} onChange={ev => upd(i, { diff: DIFF.map((_, j) => j === k ? Number(ev.target.value) : e.diff?.[j] ?? 0) })} title={x.k}
+                      className={`w-8 border rounded text-xs text-center appearance-none ${v >= 4 ? 'border-red-300 bg-red-50 text-red-700' : 'border-gray-200'}`}>
+                      <option value={0}>·</option>{x.lv.map((l, n) => <option key={n} value={n + 1} title={l}>{n + 1}</option>)}</select>) })}
+                  {diffAvg(e.diff) != null && <span className="ml-1 text-xs font-semibold tabular-nums">{diffAvg(e.diff)!.toFixed(1)}</span>}
+                </td>
                 <td className="px-1 py-1 whitespace-nowrap text-xs">
                   <button onClick={() => swap(i, i - 1)} className="px-1 text-gray-400 hover:text-gray-900">↑</button>
                   <button onClick={() => swap(i, i + 1)} className="px-1 text-gray-400 hover:text-gray-900">↓</button>
@@ -620,7 +648,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
         </table>
         <div className="p-2 flex justify-between items-center text-sm">
           <button onClick={() => setRows(r => [...r, { wp_no: r[r.length - 1]?.wp_no ?? 1, wp_name: r[r.length - 1]?.wp_name ?? null, element_name: '새 요소작업', sec: 0, meas: [0], meas_excluded: [false], waste: null }])} className="border border-dashed border-gray-300 rounded-lg px-3 py-1 text-gray-600">+ 요소작업 추가</button>
-          <span className="tabular-nums">정미 합계 W <b>{f1(W(rows))}초</b> (기존 {f1(W(st.elements))}초)</span>
+          <span className="tabular-nums">{(() => { const a = rows.map(e => diffAvg(e.diff)).filter((x): x is number => x != null); return a.length ? <span className="mr-3 text-gray-600" title="요소작업별 난이도 평균의 평균 · 평균 3 이상 = 어려운 요소작업">난이도 평균 <b>{(a.reduce((x, y) => x + y, 0) / a.length).toFixed(1)}</b> · 어려운 요소 <b className="text-red-700">{a.filter(x => x >= 3).length}</b>개</span> : null })()}정미 합계 W <b>{f1(W(rows))}초</b> (기존 {f1(W(st.elements))}초)</span>
         </div>
       </div>
       <div className="bg-white rounded-xl p-4 shadow-sm flex gap-2 items-center flex-wrap">
@@ -1044,7 +1072,7 @@ export function ProcImport({ onDone }: { onDone: () => void }) {
 
 
 // ───────────────────────── AI 영상 분석 (Gemini) ─────────────────────────
-type AiRow = { cycle: number; wp_no: number; wp_name: string; seq: number; element_name: string; start_sec: number; end_sec: number; waste: string; value_class: string; prep: string; note: string }
+type AiRow = { cycle: number; wp_no: number; wp_name: string; seq: number; element_name: string; start_sec: number; end_sec: number; waste: string; value_class: string; prep: string; note: string; diff?: number[]; diff_note?: string }
 type AiJob = { job_id: number; video_url: string; context: string | null; model: string | null; status: string; result: { cycles: { cycle: number; complete: boolean; note?: string }[]; rows: AiRow[]; summary?: string } | null; error: string | null; created_at: string; finished_at: string | null }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
 /** 요소작업 이름 비슷한 정도 (글자 2개 묶음 겹침, 0~1) */
@@ -1134,7 +1162,7 @@ function ManualAi({ st, url, ctx, onDone }: { st: St; url: string; ctx: string; 
       <ol className="text-xs text-gray-600 list-decimal pl-4 space-y-0.5">
         <li>위에 유튜브 링크(공개)와 촬영 메모를 넣고 <b>[프롬프트 복사]</b></li>
         <li><b>[AI 스튜디오 열기]</b> → 새 채팅에 붙여넣고 실행 (영상 링크가 프롬프트 첫 줄에 들어 있어요)</li>
-        <li>나온 결과 표를 통째로 복사해 아래 칸에 붙여넣고 <b>[결과 불러오기]</b></li>
+        <li>나온 결과 표를 통째로 복사해 아래 칸에 붙여넣고 <b>[결과 불러오기]</b> — 요소작업마다 <b>조립 난이도</b>(Human·방향·Align·Handling·치공구 1~5)도 같이 나와요</li>
       </ol>
       <div className="flex gap-2 flex-wrap">
         <button onClick={copyPrompt} className="border border-gray-300 bg-white rounded-lg px-3 py-1.5 text-sm">프롬프트 복사</button>
@@ -1182,7 +1210,7 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
   const elements = tmpl.filter(t => !drop[key(t)]).map(t => {
     const vals = cycles.filter(c => use[c]).map(c => match(t, c)).filter(r => r && !off(t, r)).map(r => dur(r!))
     const sec = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length * 10) / 10 : dur(t)
-    return { wp_no: t.wp_no, wp_name: t.wp_name, element_name: (names[key(t)] ?? t.element_name).trim(), sec, meas: vals.length ? vals : [dur(t)], meas_excluded: (vals.length ? vals : [0]).map(() => false), waste: t.waste === '-' ? null : t.waste, value_class: t.value_class, note: t.note }
+    return { wp_no: t.wp_no, wp_name: t.wp_name, element_name: (names[key(t)] ?? t.element_name).trim(), sec, meas: vals.length ? vals : [dur(t)], meas_excluded: (vals.length ? vals : [0]).map(() => false), waste: t.waste === '-' ? null : t.waste, value_class: t.value_class, note: t.note, diff: t.diff ?? null, diff_note: t.diff_note ?? null }
   })
   const W2 = elements.reduce((s, e) => s + e.sec, 0)
   async function apply() {
@@ -1224,7 +1252,7 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
         <div className="px-4 pt-3 text-xs text-gray-500">기준 {base}회차의 요소작업 목록으로 만들고, 체크한 회차의 시간을 평균내요 (규칙 ①). <span className="text-amber-600">주황색 줄그은 값</span>은 AI가 그 회차를 다른 범위로 묶어 기준과 50% 넘게 달라 평균에서 뺐어요. 시각을 누르면 영상이 그 장면부터 재생돼요. 이름은 바로 고칠 수 있고, 빼고 싶은 줄은 체크를 풀어요.</div>
         <table className="w-full text-sm mt-2">
           <thead className="text-xs text-gray-500 bg-gray-50"><tr>
-            {['적용', 'WP', '요소작업', '가치', '낭비요소', ...cycles.map(c => `${c}회 (초)`), '평균', '메모'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
+            {['적용', 'WP', '요소작업', '가치', '낭비요소', ...cycles.map(c => `${c}회 (초)`), '평균', '난이도 H·방·A·Hd·치', '메모'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
           </tr></thead>
           <tbody>
             {tmpl.map(t => {
@@ -1241,7 +1269,8 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
                       {r ? <button onClick={() => setSeek(r.start_sec)} className="hover:underline" title={`${mmss(r.start_sec)}~${mmss(r.end_sec)} 재생${off(t, r) ? ` — '${r.element_name}': 나눈 범위가 달라 평균에서 뺌` : ''}`}>{f1(dur(r))} <span className="text-[10px] text-gray-400">{mmss(r.start_sec)}</span></button> : '—'}
                     </td>) })}
                   <td className="px-2 py-1 text-right tabular-nums font-semibold">{el ? f1(el.sec) : ''}</td>
-                  <td className="px-2 py-1 text-xs text-gray-500 max-w-xs">{t.note}</td>
+                  <td className="px-2 py-1"><DiffCell d={t.diff} note={t.diff_note} /></td>
+                  <td className="px-2 py-1 text-xs text-gray-500 max-w-xs">{t.note}{t.diff_note && <div className="text-gray-400">난이도: {t.diff_note}</div>}</td>
                 </tr>)
             })}
           </tbody>
