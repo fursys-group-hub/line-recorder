@@ -16,6 +16,27 @@ const DIFF = [
 ]
 const diffAvg = (d?: number[] | null) => { const v = (d ?? []).filter(x => x > 0); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null }
 const diffTip = (d?: number[] | null, note?: string | null) => (d ?? []).map((x, i) => `${DIFF[i].k}: ${x ? `${x} ${DIFF[i].lv[x - 1]}` : '판단 못 함'}`).join('\n') + (note ? `\n— ${note}` : '')
+/** 난이도 기준 (?) — 마우스를 올리면 5항목 × 1~5단계 기준표. 표가 가로 스크롤 안에 있어 잘리지 않게 화면 고정 위치로 띄움 */
+function DiffHelp() {
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
+  return (
+    <span className="inline-block align-middle ml-1" onMouseEnter={e => { const r = e.currentTarget.getBoundingClientRect(); setPos({ x: Math.max(8, Math.min(r.left - 200, window.innerWidth - 640)), y: r.bottom + 6 }) }} onMouseLeave={() => setPos(null)}>
+      <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-gray-400 text-gray-500 text-[10px] font-bold cursor-help">?</span>
+      {pos && (
+        <div className="fixed z-50 bg-white border border-gray-200 shadow-lg rounded-lg p-3 text-xs text-gray-700 font-normal whitespace-normal w-[620px]" style={{ left: pos.x, top: pos.y }}>
+          <div className="font-semibold mb-1">조립 난이도 기준 <span className="font-normal text-gray-500">— 요소작업마다 항목별 1~5, 평균 3 이상 = 어려운 요소작업 (· = 판단 못 함)</span></div>
+          <table className="w-full border-collapse">
+            <thead><tr className="bg-gray-50"><th className="border border-gray-200 px-1.5 py-1 w-10">단계</th>{DIFF.map(d => <th key={d.k} className="border border-gray-200 px-1.5 py-1 text-left">{d.k} <span className="text-gray-400 font-normal">({d.s})</span></th>)}</tr></thead>
+            <tbody>{[0, 1, 2, 3, 4].map(n => (
+              <tr key={n} className={n >= 3 ? 'bg-red-50' : n === 2 ? 'bg-amber-50' : ''}>
+                <td className="border border-gray-200 px-1.5 py-1 text-center font-semibold">{n + 1}</td>
+                {DIFF.map(d => <td key={d.k} className="border border-gray-200 px-1.5 py-1">{d.lv[n]}</td>)}
+              </tr>))}</tbody>
+          </table>
+        </div>)}
+    </span>)
+}
+
 /** 난이도 5칸 + 평균. 4 이상은 빨강 */
 function DiffCell({ d, note }: { d?: number[] | null; note?: string | null }) {
   if (!d?.some(x => x > 0)) return <span className="text-xs text-gray-300">—</span>
@@ -388,7 +409,7 @@ export function Records({ records }: { records: Rec[] }) {
   return (
     <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
       <table className="w-full text-sm">
-        <thead className="text-xs text-gray-500 bg-gray-50 sticky top-0"><tr>{['일자', '품목코드', '품명', '라인·설비', 'ST(초)', '수량', '메모', '영상'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+        <thead className="text-xs text-gray-500 bg-gray-50 sticky top-0"><tr>{['일자', '품목코드', '품명', '라인·설비', 'ST(초)', '수량', '메모', '영상'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}{h.startsWith('난이도') && <DiffHelp />}</th>)}</tr></thead>
         <tbody>
           {records.map(r => (
             <tr key={r.id} className="border-t border-gray-100 align-top">
@@ -621,7 +642,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
       <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 확정했던 인원별 편성은 '요소작업 바뀜 — 다시 확정'으로 표시돼요 (오늘 현황에도 떠요).</p>
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '영상 구간', '측정값 (누르면 제외)', '정미(초)', '난이도 H·방·A·Hd·치 (1~5)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '영상 구간', '측정값 (누르면 제외)', '정미(초)', '난이도 H·방·A·Hd·치 (1~5)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}{h.startsWith('난이도') && <DiffHelp />}</th>)}</tr></thead>
           <tbody>
             {rows.map((e, i) => (
               <tr key={i} className="border-t border-gray-100">
@@ -734,7 +755,7 @@ export function Manage({ ver, onEdit, onChanged }: { ver: number; onEdit: (c: st
             <span className="ml-auto text-sm text-gray-500 self-center">{list.length}개 · <span className="text-green-700">확정 {list.filter(i => fixOf(i) === '확정').length}</span> · <span className="text-amber-700">다시 확정 {list.filter(i => fixOf(i) === '다시 확정').length}</span> · 미확정 {list.filter(i => fixOf(i) === '미확정').length}</span>
           </div>
           <table className="w-full text-sm">
-            <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['구분', 'ST 코드', '이름', '라인', '편성 확정', 'ST 버전', '요소', '정미 W(초)', '인원별 편성 (C/T초)', '묶인 단품', '기록'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+            <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['구분', 'ST 코드', '이름', '라인', '편성 확정', 'ST 버전', '요소', '정미 W(초)', '인원별 편성 (C/T초)', '묶인 단품', '기록'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}{h.startsWith('난이도') && <DiffHelp />}</th>)}</tr></thead>
             <tbody>
               {list.map(it => (
                 <tr key={it.st_code} onClick={() => onEdit(it.st_code)} className="border-t border-gray-100 cursor-pointer hover:bg-blue-50">
@@ -1266,7 +1287,7 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
         <div className="px-4 pt-3 text-xs text-gray-500">기준 {base}회차의 요소작업 목록으로 만들고, 체크한 회차의 시간을 평균내요 (규칙 ①). <span className="text-amber-600">주황색 줄그은 값</span>은 AI가 그 회차를 다른 범위로 묶어 기준과 50% 넘게 달라 평균에서 뺐어요. 시각을 누르면 영상이 그 장면부터 재생돼요. 이름은 바로 고칠 수 있고, 빼고 싶은 줄은 체크를 풀어요.</div>
         <table className="w-full text-sm mt-2">
           <thead className="text-xs text-gray-500 bg-gray-50"><tr>
-            {['적용', 'WP', '요소작업', '가치', '낭비요소', ...cycles.map(c => `${c}회 (초 · 구간)`), '평균 (초, 고칠 수 있음)', '난이도 H·방·A·Hd·치', '메모'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
+            {['적용', 'WP', '요소작업', '가치', '낭비요소', ...cycles.map(c => `${c}회 (초 · 구간)`), '평균 (초, 고칠 수 있음)', '난이도 H·방·A·Hd·치', '메모'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}{h.startsWith('난이도') && <DiffHelp />}</th>)}
           </tr></thead>
           <tbody>
             {tmpl.map(t => {
