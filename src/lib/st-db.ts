@@ -25,7 +25,7 @@ export async function loadSt(codes: string[]): Promise<StFull[]> {
      from st_version where st_code = any ($1::text[]) order by st_code, version_no desc`, [codes])).rows
   const vids = vers.map(v => v.version_id)
   const els = vids.length ? (await pool.query(
-    `select version_id, seq, wp_no, wp_name, element_name, sec::float8 as sec, meas::float8[] as meas, meas_excluded, waste, value_class, note, diff, diff_note
+    `select version_id, seq, wp_no, wp_name, element_name, sec::float8 as sec, meas::float8[] as meas, meas_excluded, waste, value_class, note, diff, diff_note, clip::float8[] as clip
      from st_element where version_id = any ($1::int[]) order by version_id, seq`, [vids])).rows : []
   const bals = (await pool.query(
     `select st_code, headcount, assign, cycle_sec::float8 as cycle_sec, status, note, version_id, updated_at

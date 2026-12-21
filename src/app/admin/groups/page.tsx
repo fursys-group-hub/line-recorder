@@ -76,6 +76,7 @@ function WipTab({ onEdit, onNeed }: { onEdit: (c: string) => void; onNeed: () =>
         <button onClick={() => search()} className="bg-indigo-500 text-white rounded-lg px-4 py-1.5 text-sm">명칭 찾기</button>
         <label className="flex items-center gap-1 text-sm text-gray-700"><input type="checkbox" checked={one} onChange={e => setOne(e.target.checked)} />이름이 달라도 한 묶음으로 보기</label>
       </FilterBar>
+      <BomSuggest onSaved={(m) => { setMsg(m); loadGroups() }} onEdit={onEdit} />
       {msg && <p className="text-sm text-gray-700">{msg}</p>}
       {cands && (!cands.length ? <p className="text-sm text-gray-400">찾은 재공이 없어요.</p>
         : one ? <Candidate key={'all:' + cands.map(c => c.norm).join('|')} c={{ norm: '찾은 재공 전체', items: cands.flatMap(c => c.items) }} onSaved={(m) => { setMsg(m); search(); loadGroups() }} onEdit={onEdit} />
@@ -128,7 +129,7 @@ function Candidate({ c, onSaved, onEdit }: { c: { norm: string; items: any[] }; 
               <td className="px-2 py-1"><input type="checkbox" checked={sel.has(i.code) || i.code === rep} disabled={i.code === rep} onChange={() => toggle(i.code)} /></td>
               <td className="px-2 py-1"><input type="radio" name={`rep-${c.norm}`} checked={rep === i.code} onChange={() => { setRep(i.code); setSel(s => new Set(s).add(i.code)) }} /></td>
               <td className="px-2 py-1 font-mono text-xs whitespace-nowrap">{i.code}</td>
-              <td className="px-2 py-1">{i.name}</td>
+              <td className="px-2 py-1">{i.name}{i.bomNote && <div className={`text-[11px] ${i.bomNote.startsWith('BOM 같음') || i.bomNote.startsWith('기준') ? 'text-green-700' : 'text-amber-700'}`}>{i.bomNote}</div>}</td>
               <td className="px-2 py-1 text-right tabular-nums">{i.price != null ? i.price.toLocaleString() : '—'}</td>
               <td className="px-2 py-1 text-right tabular-nums">{i.erp_sec != null ? `${f1(i.erp_sec)}초` : '—'}</td>
               <td className="px-2 py-1 text-xs">{i.equips.join(', ') || <span className="text-gray-400">미지정</span>}</td>
@@ -144,4 +145,71 @@ function Candidate({ c, onSaved, onEdit }: { c: { norm: string; items: any[] }; 
       </div>
     </div>
   )
+}
+
+/** BOM이 비슷한 재공 추천: 설비를 고르면 그 설비 재공의 BOM(1레벨 자재)을 ERP 통합BOM(시디즈평택공장)으로 받아 비교 →
+ *  자재가 일부만 다르거나 색상만 다른 재공끼리 묶음 후보로 보여 줌 */
+type BomItem = { code: string; name: string | null; color: string | null; price: number | null; erp_sec: number | null; equips: string[]; st_code: string | null; mats: { code: string; color: string; name: string | null }[] | null }
+function BomSuggest({ onSaved, onEdit }: { onSaved: (m: string) => void; onEdit: (c: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [equips, setEquips] = useState<{ equip: string; wips: number }[] | null>(null)
+  const [equip, setEquip] = useState('')
+  const [items, setItems] = useState<BomItem[] | null>(null)
+  const [th, setTh] = useState(70)   // 비슷함 기준 (자재코드 겹침 %)
+  const [prog, setProg] = useState(''); const [busy, setBusy] = useState(false)
+  useEffect(() => { if (open && !equips) api('/api/st/wipbom').then(r => setEquips(r.equips ?? [])) }, [open])
+  const load = (eq = equip) => eq && api(`/api/st/wipbom?equip=${encodeURIComponent(eq)}`).then(r => setItems(r.items ?? []))
+  async function fetchAll(force = false) {
+    if (!items) return
+    const todo = items.filter(i => i.color && (force || !i.mats)); setBusy(true)
+    let n = 0, bad = 0
+    for (const i of todo) {
+      n++; setProg(`BOM 받는 중 ${n}/${todo.length} — ${i.code}`)
+      const r = await fetch('/api/st/wipbom', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: i.code, color: i.color }) }).then(x => x.json()).catch(() => ({ ok: false, error: '연결 실패' }))
+      if (!r.ok) { bad++; if (['키 무효', '이용 권한 없음', '사용자 정보 없음', 'ERP 화면 권한 없음', '설정 없음', '조회 범위 밖'].includes(r.kind)) { setProg(`멈춤: ${r.kind} — ${r.error}`); setBusy(false); return } }
+      else setItems(list => list && list.map(x => x.code === i.code ? { ...x, mats: r.mats } : x))
+    }
+    setBusy(false); setProg(`${todo.length}개 받음${bad ? ` · 실패 ${bad}개` : ''}`)
+  }
+  // 비교: 자재 겹침 = 교집합 / 합집합. 기준 이상인 짝을 이어서 묶음
+  // 같은 자재 = 이름에서 색상 표기(BK·SG·WH 같은 영문 대문자 2~3자)·괄호·쉼표·공백을 뗀 이름이 같음 (색상별로 자재코드가 달라도 같은 자재로 봄)
+  const key = (m: { code: string; name: string | null }) => (m.name ?? '').replace(/(^|[\s,(\[])[A-Z]{2,3}(?=$|[\s,)\]])/g, '$1').replace(/[\s,_()\[\]\-]/g, '').toLowerCase() || m.code
+  const withBom = (items ?? []).filter(i => i.mats && i.mats.length)
+  const parent = new Map<string, string>(withBom.map(i => [i.code, i.code]))
+  const find = (x: string): string => parent.get(x) === x ? x : find(parent.get(x)!)
+  const sim = (a: BomItem, b: BomItem) => { const A = new Set(a.mats!.map(key)), B = new Set(b.mats!.map(key)); let n = 0; A.forEach(x => { if (B.has(x)) n++ }); return n / (A.size + B.size - n) }
+  for (let i = 0; i < withBom.length; i++) for (let j = i + 1; j < withBom.length; j++)
+    if (sim(withBom[i], withBom[j]) * 100 >= th) parent.set(find(withBom[j].code), find(withBom[i].code))
+  const clusters = Array.from(withBom.reduce((m, i) => m.set(find(i.code), [...(m.get(find(i.code)) ?? []), i]), new Map<string, BomItem[]>()).values())
+    .filter(c => c.length > 1).sort((a, b) => b.length - a.length)
+  const describe = (c: BomItem[]) => {
+    const base = c.find(i => i.st_code === i.code) ?? c.find(i => i.st_code) ?? c[0]
+    const B = new Map(base.mats!.map(m => [key(m), m]))
+    return c.map(i => {
+      if (i === base) return { ...i, bomNote: `기준 BOM · 자재 ${i.mats!.length}개` }
+      const A = new Map(i.mats!.map(m => [key(m), m]))
+      const add = Array.from(A.keys()).filter(k => !B.has(k)), del = Array.from(B.keys()).filter(k => !A.has(k))
+      const col = Array.from(A.keys()).filter(k => B.has(k) && (A.get(k)!.color !== B.get(k)!.color || A.get(k)!.code !== B.get(k)!.code))
+      const nm = (m?: { code: string; name: string | null }) => m ? (m.name ?? m.code) : ''
+      const parts = [add.length && `추가 ${add.map(k => nm(A.get(k))).join(', ')}`, del.length && `빠짐 ${del.map(k => nm(B.get(k))).join(', ')}`, col.length && `색상·코드만 다른 자재 ${col.length}개`].filter(Boolean)
+      return { ...i, bomNote: parts.length ? `${Math.round(sim(i, base) * 100)}% 같음 — ${parts.join(' · ')}` : 'BOM 같음' }
+    })
+  }
+  const noBom = (items ?? []).filter(i => i.mats && !i.mats.length).length, noColor = (items ?? []).filter(i => !i.color).length, notYet = (items ?? []).filter(i => i.color && !i.mats).length
+  return (
+    <div className="bg-white rounded-xl shadow-sm p-4">
+      <button onClick={() => setOpen(!open)} className="font-semibold text-sm">{open ? '▾' : '▸'} BOM이 비슷한 재공 추천 <span className="font-normal text-xs text-gray-500">— 설비를 고르면 재공 BOM을 풀어 비교해, 자재가 일부만 다른 재공끼리 묶음 후보로 보여 줘요</span></button>
+      {open && <div className="mt-3 space-y-3">
+        <div className="flex flex-wrap gap-x-3 gap-y-2 items-end">
+          <Field label="설비 (BOM: 시디즈평택공장)"><SearchSelect value={equip} onChange={v => { setEquip(v); setItems(null); setProg(''); load(v) }} options={(equips ?? []).map(e => ({ value: e.equip, label: `${e.equip} (재공 ${e.wips})` }))} width={280} /></Field>
+          <Field label={`비슷함 기준 ${th}%`}><input type="range" min={40} max={100} step={5} value={th} onChange={e => setTh(Number(e.target.value))} className="w-36" /></Field>
+          {items && <button onClick={() => fetchAll()} disabled={busy} className="bg-indigo-500 text-white rounded-lg px-3 py-1.5 text-sm disabled:bg-gray-300">{notYet ? `BOM 받기 (${notYet}개)` : 'BOM 다시 받기'}</button>}
+          {items && !notYet && <button onClick={() => fetchAll(true)} disabled={busy} className="text-xs text-gray-500 underline">전체 다시 받기</button>}
+        </div>
+        {!equip && <p className="text-xs text-gray-500">설비를 고르고 [BOM 받기]를 누르세요. BOM은 한 번 받으면 보관돼서 다음부터는 바로 비교해요.</p>}
+        {items && <p className="text-xs text-gray-500">재공 {items.length}개 · BOM 있음 {withBom.length} · BOM 비어 있음 {noBom} · 아직 안 받음 {notYet}{noColor ? ` · 재공 색상 모름 ${noColor} (가공비 다시 올리면 채워져요)` : ''}{prog && <span className="ml-2 text-gray-700">{prog}</span>}</p>}
+        {items && withBom.length > 1 && !clusters.length && <p className="text-sm text-gray-400">기준 {th}% 이상 비슷한 재공이 없어요 — 기준을 낮춰 보세요.</p>}
+        {clusters.map(c => { const d = describe(c); return <Candidate key={d.map(x => x.code).join('|') + th} c={{ norm: `BOM 비슷한 재공 ${c.length}개 — ${d[0].name ?? d[0].code} 외`, items: d }} onSaved={(m) => { onSaved(m); load() }} onEdit={onEdit} /> })}
+      </div>}
+    </div>)
 }

@@ -4,7 +4,7 @@ import { Field, SearchSelect, TextBox, optsOf, lineGroup } from '../filters'
 import { balance, crewCycle, isCustomCode, parseVideos } from '@/lib/st'
 
 // ───────────────────────── 공통 ─────────────────────────
-export type El = { seq?: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null; value_class?: string | null; diff?: number[] | null; diff_note?: string | null }
+export type El = { seq?: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null; value_class?: string | null; diff?: number[] | null; diff_note?: string | null; clip?: number[] | null }
 
 // 조립 난이도 (조립난이도 분석 v3, 재질 제외): 요소작업마다 5항목 1~5, 0 = 판단 못 함
 const DIFF = [
@@ -594,6 +594,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
   const [rows, setRows] = useState<El[]>(init)
   const [reason, setReason] = useState(''); const [status, setStatus] = useState(st.version?.status ?? '측정'); const [msg, setMsg] = useState('')
   const [method, setMethod] = useState('스톱워치 직접 측정'); const [source, setSource] = useState('')
+  const vid = ytId(st.version?.source ?? '')   // 이 버전 측정 근거 영상 — 요소작업 구간(clip)을 그 시각부터 열어요
   const isDirty = JSON.stringify(rows) !== JSON.stringify(init()) || reason.trim() !== '' || source.trim() !== ''
   useEffect(() => { onDirty(isDirty) }, [isDirty])
   useEffect(() => () => onDirty(false), [])
@@ -620,7 +621,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
       <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 확정했던 인원별 편성은 '요소작업 바뀜 — 다시 확정'으로 표시돼요 (오늘 현황에도 떠요).</p>
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '측정값 (누르면 제외)', '정미(초)', '난이도 H·방·A·Hd·치 (1~5)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '영상 구간', '측정값 (누르면 제외)', '정미(초)', '난이도 H·방·A·Hd·치 (1~5)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
           <tbody>
             {rows.map((e, i) => (
               <tr key={i} className="border-t border-gray-100">
@@ -628,6 +629,10 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
                 <td className="px-1 py-1"><input value={e.wp_no ?? ''} onChange={ev => upd(i, { wp_no: ev.target.value === '' ? null : Number(ev.target.value) })} className="w-10 border border-gray-200 rounded px-1 py-0.5 text-center" /></td>
                 <td className="px-1 py-1"><input value={e.wp_name ?? ''} onChange={ev => upd(i, { wp_name: ev.target.value })} className="w-28 border border-gray-200 rounded px-1 py-0.5" /></td>
                 <td className="px-1 py-1"><input value={e.element_name} onChange={ev => upd(i, { element_name: ev.target.value })} className="w-full min-w-[220px] border border-gray-200 rounded px-1 py-0.5" /></td>
+                <td className="px-2 py-1 text-xs whitespace-nowrap tabular-nums">{e.clip?.length === 2
+                  ? vid ? <a href={`https://www.youtube.com/watch?v=${vid}&t=${Math.floor(e.clip[0])}s`} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline" title="이 구간부터 영상 열기">▶ {mmss(e.clip[0])}~{mmss(e.clip[1])}</a>
+                    : <span className="text-gray-500">{mmss(e.clip[0])}~{mmss(e.clip[1])}</span>
+                  : <span className="text-gray-300">—</span>}</td>
                 <td className="px-2 py-1 text-xs whitespace-nowrap">{e.meas.map((m, k) => <button key={k} onClick={() => toggle(i, k)} className={`mr-1 px-1 rounded ${e.meas_excluded[k] ? 'line-through text-gray-300' : 'hover:bg-gray-100'}`}>{f1(m)}</button>)}</td>
                 <td className="px-1 py-1"><input type="number" step="0.1" min={0} value={e.sec} onChange={ev => upd(i, { sec: Number(ev.target.value), meas: [Number(ev.target.value)], meas_excluded: [false] })} className="w-20 border border-gray-200 rounded px-1 py-0.5 text-right" /></td>
                 <td className="px-1 py-1 whitespace-nowrap" title={diffTip(e.diff ?? [0, 0, 0, 0, 0], e.diff_note)}>
@@ -1186,8 +1191,10 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
   const cnt = (c: number) => rows.filter(r => r.cycle === c).length
   const [base, setBase] = useState(() => (cycles.filter(c => info(c)?.complete).sort((a, b) => cnt(b) - cnt(a))[0] ?? [...cycles].sort((a, b) => cnt(b) - cnt(a))[0]))
   const [use, setUse] = useState<Record<number, boolean>>(() => Object.fromEntries(cycles.map(c => [c, true])))
-  const [seek, setSeek] = useState<number | null>(null)
+  const [seek, setSeek] = useState<{ s: number; e: number; n?: number } | null>(null)   // 영상 구간 재생 (시작~완료초)
   const [names, setNames] = useState<Record<string, string>>({})
+  const [vcs, setVcs] = useState<Record<string, string>>({})      // 가치(VA/BVA/NVA) 고친 값
+  const [secs, setSecs] = useState<Record<string, string>>({})    // 평균(초) 대신 직접 넣은 값
   const [drop, setDrop] = useState<Record<string, boolean>>({})
   const [status, setStatus] = useState('측정'); const [msg, setMsg] = useState('')
   const dur = (r: AiRow) => Math.round((r.end_sec - r.start_sec) * 10) / 10
@@ -1209,8 +1216,11 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
   const off = (t: AiRow, r: AiRow) => r !== t && Math.abs(dur(r) - dur(t)) > 0.5 * Math.max(dur(t), 1)
   const elements = tmpl.filter(t => !drop[key(t)]).map(t => {
     const vals = cycles.filter(c => use[c]).map(c => match(t, c)).filter(r => r && !off(t, r)).map(r => dur(r!))
-    const sec = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length * 10) / 10 : dur(t)
-    return { wp_no: t.wp_no, wp_name: t.wp_name, element_name: (names[key(t)] ?? t.element_name).trim(), sec, meas: vals.length ? vals : [dur(t)], meas_excluded: (vals.length ? vals : [0]).map(() => false), waste: t.waste === '-' ? null : t.waste, value_class: t.value_class, note: t.note, diff: t.diff ?? null, diff_note: t.diff_note ?? null }
+    const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length * 10) / 10 : dur(t)
+    const own = secs[key(t)], o = own != null && own.trim() !== '' && Number(own) >= 0 ? Math.round(Number(own) * 10) / 10 : null   // 직접 넣은 초가 있으면 그 값
+    const meas = o != null ? [o] : vals.length ? vals : [dur(t)]
+    return { wp_no: t.wp_no, wp_name: t.wp_name, element_name: (names[key(t)] ?? t.element_name).trim(), sec: o ?? avg, meas, meas_excluded: meas.map(() => false), waste: t.waste === '-' ? null : t.waste,
+      value_class: vcs[key(t)] ?? t.value_class, note: t.note, diff: t.diff ?? null, diff_note: t.diff_note ?? null, clip: [t.start_sec, t.end_sec] }
   })
   const W2 = elements.reduce((s, e) => s + e.sec, 0)
   async function apply() {
@@ -1226,8 +1236,12 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
   return (
     <div className="space-y-4">
       <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4">
+        <div>
         <div className="bg-black rounded-xl overflow-hidden aspect-video">
-          {vid && <iframe key={seek ?? -1} className="w-full h-full" src={`https://www.youtube.com/embed/${vid}?start=${Math.max(0, Math.floor(seek ?? 0))}${seek != null ? '&autoplay=1' : ''}`} allow="autoplay; encrypted-media" allowFullScreen title="작업 영상" />}
+          {vid && <iframe key={seek ? `${seek.s}-${seek.e}-${seek.n ?? 0}` : -1} className="w-full h-full" src={`https://www.youtube.com/embed/${vid}?start=${Math.max(0, Math.floor(seek?.s ?? 0))}${seek ? `&end=${Math.ceil(seek.e)}&autoplay=1` : ''}`} allow="autoplay; encrypted-media" allowFullScreen title="작업 영상" />}
+        </div>
+        {seek && <div className="mt-1 text-xs text-gray-600">재생 구간 <b className="tabular-nums">{mmss(seek.s)} ~ {mmss(seek.e)}</b> ({f1(seek.e - seek.s)}초) — 구간이 끝나면 멈춰요
+          <button onClick={() => setSeek({ ...seek, n: (seek.n ?? 0) + 1 })} className="ml-2 text-indigo-600">다시 재생</button></div>}
         </div>
         <div className="bg-white rounded-xl p-4 shadow-sm text-sm space-y-3">
           <div className="text-xs text-gray-500">#{job.job_id} · {job.model ?? ''} · {job.context ?? ''}</div>
@@ -1252,7 +1266,7 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
         <div className="px-4 pt-3 text-xs text-gray-500">기준 {base}회차의 요소작업 목록으로 만들고, 체크한 회차의 시간을 평균내요 (규칙 ①). <span className="text-amber-600">주황색 줄그은 값</span>은 AI가 그 회차를 다른 범위로 묶어 기준과 50% 넘게 달라 평균에서 뺐어요. 시각을 누르면 영상이 그 장면부터 재생돼요. 이름은 바로 고칠 수 있고, 빼고 싶은 줄은 체크를 풀어요.</div>
         <table className="w-full text-sm mt-2">
           <thead className="text-xs text-gray-500 bg-gray-50"><tr>
-            {['적용', 'WP', '요소작업', '가치', '낭비요소', ...cycles.map(c => `${c}회 (초)`), '평균', '난이도 H·방·A·Hd·치', '메모'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
+            {['적용', 'WP', '요소작업', '가치', '낭비요소', ...cycles.map(c => `${c}회 (초 · 구간)`), '평균 (초, 고칠 수 있음)', '난이도 H·방·A·Hd·치', '메모'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
           </tr></thead>
           <tbody>
             {tmpl.map(t => {
@@ -1262,13 +1276,17 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
                   <td className="px-2 py-1"><input type="checkbox" checked={!drop[k]} onChange={e => setDrop({ ...drop, [k]: !e.target.checked })} /></td>
                   <td className="px-2 py-1 text-xs whitespace-nowrap">WP{t.wp_no}</td>
                   <td className="px-1 py-1"><input value={names[k] ?? t.element_name} onChange={e => setNames({ ...names, [k]: e.target.value })} className="w-full min-w-[260px] border border-gray-200 rounded px-1 py-0.5" /></td>
-                  <td className="px-2 py-1"><span className={`text-xs px-1.5 rounded ${t.value_class === 'VA' ? 'bg-green-100 text-green-800' : t.value_class === 'BVA' ? 'bg-blue-100 text-blue-800' : 'bg-red-100 text-red-700'}`}>{t.value_class}</span></td>
+                  <td className="px-2 py-1">{(() => { const v = vcs[k] ?? t.value_class; return (
+                    <select value={v} onChange={e => setVcs({ ...vcs, [k]: e.target.value })} title="VA 가치 작업 · BVA 필수 부수 작업 · NVA 비부가가치"
+                      className={`text-xs px-1 py-0.5 rounded border-0 ${v === 'VA' ? 'bg-green-100 text-green-800' : v === 'BVA' ? 'bg-blue-100 text-blue-800' : 'bg-red-100 text-red-700'}`}>
+                      {['VA', 'BVA', 'NVA'].map(x => <option key={x}>{x}</option>)}</select>) })()}</td>
                   <td className="px-2 py-1 text-xs text-gray-500 whitespace-nowrap">{t.waste === '-' ? '' : t.waste}</td>
                   {cycles.map(c => { const r = match(t, c); return (
                     <td key={c} className={`px-2 py-1 text-right tabular-nums whitespace-nowrap ${!use[c] ? 'text-gray-300' : r && off(t, r) ? 'text-amber-600 line-through' : ''}`}>
-                      {r ? <button onClick={() => setSeek(r.start_sec)} className="hover:underline" title={`${mmss(r.start_sec)}~${mmss(r.end_sec)} 재생${off(t, r) ? ` — '${r.element_name}': 나눈 범위가 달라 평균에서 뺌` : ''}`}>{f1(dur(r))} <span className="text-[10px] text-gray-400">{mmss(r.start_sec)}</span></button> : '—'}
+                      {r ? <button onClick={() => setSeek({ s: r.start_sec, e: r.end_sec })} className={`hover:underline ${seek?.s === r.start_sec && seek?.e === r.end_sec ? 'text-indigo-600 font-semibold' : ''}`} title={`${mmss(r.start_sec)}~${mmss(r.end_sec)} 구간 재생${off(t, r) ? ` — '${r.element_name}': 나눈 범위가 달라 평균에서 뺌` : ''}`}>{f1(dur(r))} <span className="text-[10px] text-gray-400">▶ {mmss(r.start_sec)}~{mmss(r.end_sec)}</span></button> : '—'}
                     </td>) })}
-                  <td className="px-2 py-1 text-right tabular-nums font-semibold">{el ? f1(el.sec) : ''}</td>
+                  <td className="px-1 py-1 text-right"><input type="number" step="0.1" min={0} value={secs[k] ?? (el ? String(el.sec) : '')} onChange={e => setSecs({ ...secs, [k]: e.target.value })}
+                    title="회차 평균이에요. 직접 고치면 그 값으로 저장돼요 (지우면 다시 평균)" className={`w-16 border rounded px-1 py-0.5 text-right tabular-nums font-semibold ${secs[k] != null && secs[k] !== '' ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200'}`} /></td>
                   <td className="px-2 py-1"><DiffCell d={t.diff} note={t.diff_note} /></td>
                   <td className="px-2 py-1 text-xs text-gray-500 max-w-xs">{t.note}{t.diff_note && <div className="text-gray-400">난이도: {t.diff_note}</div>}</td>
                 </tr>)

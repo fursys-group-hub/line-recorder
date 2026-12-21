@@ -278,4 +278,17 @@ alter table st_product_proc add column if not exists proc_name text;
 -- 25) 요소작업 조립 난이도 (Human·방향·Align·Handling·치공구 각 1~5, 0 = 판단 못 함) + 근거·개선 Point
 alter table st_element add column if not exists diff smallint[];
 alter table st_element add column if not exists diff_note text;
+
+-- 26) 요소작업 영상 구간 [시작초, 완료초] — AI 영상 분석 기준 회차의 구간 (버전 측정 근거 영상 기준)
+alter table st_element add column if not exists clip numeric[];
+
+-- 27) 재공 BOM 1레벨 자재 (ERP 통합BOM 조회 결과 보관) — 묶음 관리에서 BOM이 비슷한 재공 추천
+create table if not exists st_wip_bom (
+  wip_code   text not null,
+  color      text not null,
+  store      text not null,
+  mats       jsonb not null,               -- [{ code, color, name, qty }]
+  fetched_at timestamptz default now(),
+  primary key (wip_code, color, store)
+);
 `
