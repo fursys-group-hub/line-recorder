@@ -62,7 +62,7 @@ export default function MasterPage() {
       </div>
 
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
-        <h2 className="font-semibold text-sm px-4 pt-4">가공 설비 {equips?.length ?? ''}개 <span className="text-xs text-gray-400 font-normal">— 월 가공실적의 설비명. 쇼트·도장은 처음부터 제외</span></h2>
+        <h2 className="font-semibold text-sm px-4 pt-4">가공 설비 {equips?.length ?? ''}개 <span className="text-xs text-gray-400 font-normal">— 월 가공실적의 설비명. 쇼트·도장·우레탄은 처음부터 제외</span></h2>
         {!equips ? <p className="p-4 text-sm text-gray-400">불러오는 중…</p> : !equips.length ? <p className="p-4 text-sm text-amber-700">월 가공실적을 아직 안 올렸어요.</p> : (
           <table className="w-full text-sm mt-2">
             <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['생산처', '설비명', '재공', '마지막 실적', 'ST 관리'].map(h => <th key={h} className="px-4 py-2 text-left font-medium">{h}</th>)}</tr></thead>

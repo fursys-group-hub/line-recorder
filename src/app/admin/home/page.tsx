@@ -84,7 +84,7 @@ function Kpi({ kpi, onChanged }: { kpi: any[]; onChanged: () => void }) {
         <span className="inline-flex rounded-lg border border-gray-200 overflow-hidden">
           {kpi.map(x => <button key={x.kind} onClick={() => { setKind(x.kind); setOpen(null) }} className={`text-xs px-2.5 py-1 ${x.kind === k.kind ? 'bg-gray-800 text-white' : 'bg-white text-gray-600'}`}>{x.kind}</button>)}
         </span>
-        <span className="text-xs text-gray-500">대상: {k.from ? `${k.from.slice(2, 4)}.${+k.from.slice(4, 6)}.${+k.from.slice(6, 8)}` : '—'} 이후 생산한 {k.kind === '조립' ? '단품 (생산일지_포장실적상세)' : '재공 (생산일지_가공, 도장·쇼트 제외)'}</span>
+        <span className="text-xs text-gray-500">대상: {k.from ? `${k.from.slice(2, 4)}.${+k.from.slice(4, 6)}.${+k.from.slice(6, 8)}` : '—'} 이후 생산한 {k.kind === '조립' ? '단품 (생산일지_포장실적상세)' : '재공 (생산일지_가공, 제외 설비 쇼트·도장·우레탄 등 빼고)'}</span>
       </div>
       <div className="grid md:grid-cols-[260px_minmax(0,1fr)] gap-4 items-start">
         <div className="space-y-2">

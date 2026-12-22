@@ -132,7 +132,7 @@ create table if not exists st_setting (
   updated_at timestamptz default now()
 );
 
--- 10) 설비 (데이터링크 월 가공실적 = 생산일지_가공 PRS0020 의 설비명). 쇼트·도장 등은 excluded = ST 관리 제외
+-- 10) 설비 (데이터링크 월 가공실적 = 생산일지_가공 PRS0020 의 설비명). 쇼트·도장·우레탄 등은 excluded = ST 관리 제외
 create table if not exists st_equip (
   equip       text primary key,
   plant       text,                         -- 생산처 (설비의 상위 그룹)

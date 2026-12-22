@@ -3,7 +3,7 @@ import pool from '@/lib/db'
 import { NEEDS_MIGRATION } from '@/lib/st-db'
 
 export const dynamic = 'force-dynamic'
-const EXCLUDE_RE = /^설비](쇼트|도장)/   // ST 관리에서 빼는 설비 (처음 들어올 때 기본값, 설비 기준표에서 바꿀 수 있음)
+const EXCLUDE_RE = /^설비](쇼트|도장|우레탄)/   // ST 관리에서 빼는 설비 (우레탄 성형도 설비 공정이라 ST 입력 안 함) (처음 들어올 때 기본값, 설비 기준표에서 바꿀 수 있음)
 const fail = (e: any, msg: string) => NEEDS_MIGRATION.has(e?.code)
   ? NextResponse.json({ ok: false, needsMigration: true })
   : NextResponse.json({ ok: false, error: msg }, { status: 500 })
