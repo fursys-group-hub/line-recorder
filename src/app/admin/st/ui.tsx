@@ -615,7 +615,8 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
   const [rows, setRows] = useState<El[]>(init)
   const [reason, setReason] = useState(''); const [status, setStatus] = useState(st.version?.status ?? '측정'); const [msg, setMsg] = useState('')
   const [method, setMethod] = useState('스톱워치 직접 측정'); const [source, setSource] = useState('')
-  const vid = ytId(st.version?.source ?? '')   // 이 버전 측정 근거 영상 — 요소작업 구간(clip)을 그 시각부터 열어요
+  const vid = ytId(st.version?.source ?? '')   // 이 버전 측정 근거 영상 — 요소작업 구간(clip)을 앱 안에서 그 구간만 재생
+  const [clipPlay, setClipPlay] = useState<{ i: number; s: number; e: number; n: number } | null>(null)
   const isDirty = JSON.stringify(rows) !== JSON.stringify(init()) || reason.trim() !== '' || source.trim() !== ''
   useEffect(() => { onDirty(isDirty) }, [isDirty])
   useEffect(() => () => onDirty(false), [])
@@ -639,6 +640,20 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
   }
   return (
     <div className="space-y-3">
+      {clipPlay && vid && (
+        <div className="fixed right-6 bottom-6 z-50 w-[480px] bg-white rounded-xl shadow-2xl border border-gray-200 overflow-hidden">
+          <div className="flex items-center gap-2 px-3 py-2 text-xs">
+            <b className="truncate">{clipPlay.i + 1}. {rows[clipPlay.i]?.element_name}</b>
+            <span className="text-gray-500 tabular-nums whitespace-nowrap">{mmss(clipPlay.s)}~{mmss(clipPlay.e)}</span>
+            <button onClick={() => setClipPlay({ ...clipPlay, n: Date.now() })} className="ml-auto text-indigo-600 whitespace-nowrap">다시 재생</button>
+            <a href={`https://www.youtube.com/watch?v=${vid}&t=${Math.floor(clipPlay.s)}s`} target="_blank" rel="noopener noreferrer" className="text-gray-500 whitespace-nowrap">YouTube ↗</a>
+            <button onClick={() => setClipPlay(null)} className="text-gray-400 hover:text-gray-800">✕</button>
+          </div>
+          <div className="aspect-video bg-black">
+            <iframe key={clipPlay.n} className="w-full h-full" src={`https://www.youtube.com/embed/${vid}?start=${Math.max(0, Math.floor(clipPlay.s))}&end=${Math.ceil(clipPlay.e)}&autoplay=1`} allow="autoplay; encrypted-media" allowFullScreen title="요소작업 영상 구간" />
+          </div>
+          <div className="px-3 py-1.5 text-[11px] text-gray-400">구간이 끝나면 멈춰요 · 다른 구간을 누르면 바로 바뀌어요</div>
+        </div>)}
       <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 확정했던 인원별 편성은 '요소작업 바뀜 — 다시 확정'으로 표시돼요 (오늘 현황에도 떠요).</p>
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
@@ -651,7 +666,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
                 <td className="px-1 py-1"><input value={e.wp_name ?? ''} onChange={ev => upd(i, { wp_name: ev.target.value })} className="w-28 border border-gray-200 rounded px-1 py-0.5" /></td>
                 <td className="px-1 py-1"><input value={e.element_name} onChange={ev => upd(i, { element_name: ev.target.value })} className="w-full min-w-[220px] border border-gray-200 rounded px-1 py-0.5" /></td>
                 <td className="px-2 py-1 text-xs whitespace-nowrap tabular-nums">{e.clip?.length === 2
-                  ? vid ? <a href={`https://www.youtube.com/watch?v=${vid}&t=${Math.floor(e.clip[0])}s`} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline" title="이 구간부터 영상 열기">▶ {mmss(e.clip[0])}~{mmss(e.clip[1])}</a>
+                  ? vid ? <button onClick={() => setClipPlay({ i, s: e.clip![0], e: e.clip![1], n: Date.now() })} className={`hover:underline ${clipPlay?.i === i ? 'text-indigo-800 font-semibold' : 'text-indigo-600'}`} title="이 구간만 재생">▶ {mmss(e.clip[0])}~{mmss(e.clip[1])}</button>
                     : <span className="text-gray-500">{mmss(e.clip[0])}~{mmss(e.clip[1])}</span>
                   : <span className="text-gray-300">—</span>}</td>
                 <td className="px-2 py-1 text-xs whitespace-nowrap">{e.meas.map((m, k) => <button key={k} onClick={() => toggle(i, k)} className={`mr-1 px-1 rounded ${e.meas_excluded[k] ? 'line-through text-gray-300' : 'hover:bg-gray-100'}`}>{f1(m)}</button>)}</td>
