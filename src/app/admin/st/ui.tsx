@@ -632,6 +632,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
     return [...r.slice(0, i), { ...x, sec: h, meas: [h], meas_excluded: [false], element_name: x.element_name + ' (1)' }, { ...x, sec: h2, meas: [h2], meas_excluded: [false], element_name: x.element_name + ' (2)' }, ...r.slice(i + 1)]
   })
   const swap = (i: number, j: number) => setRows(r => { if (j < 0 || j >= r.length) return r; const c = [...r]; [c[i], c[j]] = [c[j], c[i]]; return c })
+  const moveTo = (i: number, j: number) => setRows(r => { const c = [...r]; const [x] = c.splice(i, 1); c.splice(j, 0, x); return c })
   async function save() {
     if (!reason.trim()) { setMsg('바꾼 이유를 적어 주세요 (예: 등판 볼트 체결 세분화, 지그 도입)'); return }
     setMsg('저장 중…')
@@ -654,14 +655,15 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
           </div>
           <div className="px-3 py-1.5 text-[11px] text-gray-400">구간이 끝나면 멈춰요 · 다른 구간을 누르면 바로 바뀌어요</div>
         </div>)}
-      <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 확정했던 인원별 편성은 '요소작업 바뀜 — 다시 확정'으로 표시돼요 (오늘 현황에도 떠요).</p>
+      <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 순서: 맨 앞 번호를 고르면 그 자리로 옮겨요 (새로 추가한 요소작업을 맨 위로 올릴 때 1). 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 확정했던 인원별 편성은 '요소작업 바뀜 — 다시 확정'으로 표시돼요 (오늘 현황에도 떠요).</p>
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '영상 구간', '측정값 (누르면 제외)', '정미(초)', '난이도 H·방·A·Hd·치 (1~5)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}{h.startsWith('난이도') && <DiffHelp />}</th>)}</tr></thead>
           <tbody>
             {rows.map((e, i) => (
               <tr key={i} className="border-t border-gray-100">
-                <td className="px-2 py-1 text-gray-400 tabular-nums">{i + 1}</td>
+                <td className="px-1 py-1"><select value={i} onChange={ev => moveTo(i, Number(ev.target.value))} title="순서 — 고르면 그 자리로 옮겨요 (1 = 맨 위)"
+                  className="border border-gray-200 rounded px-0.5 py-0.5 text-gray-600 tabular-nums">{rows.map((_, k) => <option key={k} value={k}>{k + 1}</option>)}</select></td>
                 <td className="px-1 py-1"><input value={e.wp_no ?? ''} onChange={ev => upd(i, { wp_no: ev.target.value === '' ? null : Number(ev.target.value) })} className="w-10 border border-gray-200 rounded px-1 py-0.5 text-center" /></td>
                 <td className="px-1 py-1"><input value={e.wp_name ?? ''} onChange={ev => upd(i, { wp_name: ev.target.value })} className="w-28 border border-gray-200 rounded px-1 py-0.5" /></td>
                 <td className="px-1 py-1"><input value={e.element_name} onChange={ev => upd(i, { element_name: ev.target.value })} className="w-full min-w-[220px] border border-gray-200 rounded px-1 py-0.5" /></td>
