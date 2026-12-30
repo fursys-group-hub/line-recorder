@@ -114,7 +114,7 @@ function Kpi({ kpi, onChanged }: { kpi: any[]; onChanged: () => void }) {
               </tr>
               {open === l.line && <tr><td colSpan={7} className="px-3 py-2 bg-gray-50">
                 {!l.missing.length ? <p className="text-xs text-gray-400">미입력 없어요</p> : (
-                  <div className="text-xs"><div className="text-gray-500 mb-1">ST 없는 {k.kind === '조립' ? '단품 (최근 3개월 생산량 많은 순)' : '재공 (최근 생산 순)'}{l.total - l.entered > l.missing.length ? ` — ${l.missing.length}개만` : ''}</div>
+                  <div className="text-xs"><div className="text-gray-500 mb-1">ST 미입력 (없거나 0초) {k.kind === '조립' ? '단품 (최근 3개월 생산량 많은 순)' : '재공 (최근 생산 순)'}{l.total - l.entered > l.missing.length ? ` — ${l.missing.length}개만` : ''}</div>
                     <div className="grid sm:grid-cols-2 gap-x-4">{l.missing.map((m: any) => (
                       <Link key={m.code} href={link(m.code)} className="flex gap-2 py-0.5 hover:underline"><span className="font-mono text-indigo-700">{m.code}</span>
                         <span className="text-gray-600 truncate">{m.name ?? ''}</span><span className="ml-auto text-gray-400 tabular-nums whitespace-nowrap">{m.qty != null ? `${Math.round(m.qty).toLocaleString()}개 · ` : ''}{ymd(m.last_date)}</span></Link>))}</div></div>)}
