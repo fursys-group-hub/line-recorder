@@ -1334,7 +1334,7 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
         <div className="p-3 flex gap-2 items-center flex-wrap border-t border-gray-100">
           <span className="text-sm">요소작업 <b>{elements.length}</b>개 · 정미 W <b>{f1(W2)}초</b> <span className="text-gray-400">(지금 v{st.version?.version_no} {f1(st.elements.reduce((s, e) => s + e.sec, 0))}초)</span></span>
           <select value={status} onChange={e => setStatus(e.target.value)} className="ml-auto border border-gray-200 rounded-lg px-2 py-2 text-sm">{['추정', '측정'].map(s => <option key={s}>{s}</option>)}</select>
-          <button onClick={apply} disabled={job.status === '적용'} className="bg-green-700 text-white rounded-lg px-4 py-2 text-sm disabled:bg-gray-400">{job.status === '적용' ? '적용됨' : '요소작업으로 적용 (새 버전)'}</button>
+          <button onClick={apply} className="bg-green-700 text-white rounded-lg px-4 py-2 text-sm">{job.status === '적용' ? '다시 적용 (새 버전)' : '요소작업으로 적용 (새 버전)'}</button>
           {msg && <span className="text-sm text-gray-600 w-full">{msg}</span>}
         </div>
       </div>
