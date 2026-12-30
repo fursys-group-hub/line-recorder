@@ -6,9 +6,9 @@ export const NEEDS_MIGRATION = new Set(['42P01', '42703'])
 export type StFull = {
   st_code: string; kind: string; name: string | null; line: string | null; line_code: string | null
   product_codes: string[]; series: string[]; crew: number[][] | null; video_url: string | null; note: string | null
-  allowance_pct: number; prep_sec: number | null; lot_qty: number | null
+  allowance_pct: number; lot_qty: number | null
   version: { version_id: number; version_no: number; status: string; method: string | null; source: string | null; reason: string | null; created_at: string } | null
-  elements: { seq: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null; value_class: string | null; note: string | null }[]
+  elements: { seq: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null; value_class: string | null; note: string | null; lot: boolean }[]
   balances: { headcount: number; assign: number[]; cycle_sec: number | null; status: string; note: string | null; version_id: number; updated_at: string }[]
 }
 
@@ -16,7 +16,7 @@ export type StFull = {
 export async function loadSt(codes: string[]): Promise<StFull[]> {
   if (!codes.length) return []
   const items = (await pool.query(
-    `select i.st_code, i.kind, i.name, i.line, i.line_code, i.product_codes, i.series, i.crew, i.video_url, i.note, i.prep_sec::float8 as prep_sec, i.lot_qty::float8 as lot_qty,
+    `select i.st_code, i.kind, i.name, i.line, i.line_code, i.product_codes, i.series, i.crew, i.video_url, i.note, i.lot_qty::float8 as lot_qty,
             coalesce(s.allowance_pct, 0)::float8 as allowance_pct
      from st_item i left join st_line_setting s on s.line = i.line where i.st_code = any ($1::text[])`, [codes])).rows
   if (!items.length) return []
@@ -25,7 +25,7 @@ export async function loadSt(codes: string[]): Promise<StFull[]> {
      from st_version where st_code = any ($1::text[]) order by st_code, version_no desc`, [codes])).rows
   const vids = vers.map(v => v.version_id)
   const els = vids.length ? (await pool.query(
-    `select version_id, seq, wp_no, wp_name, element_name, sec::float8 as sec, meas::float8[] as meas, meas_excluded, waste, value_class, note, diff, diff_note, clip::float8[] as clip
+    `select version_id, seq, wp_no, wp_name, element_name, sec::float8 as sec, meas::float8[] as meas, meas_excluded, waste, value_class, note, diff, diff_note, clip::float8[] as clip, lot
      from st_element where version_id = any ($1::int[]) order by version_id, seq`, [vids])).rows : []
   const bals = (await pool.query(
     `select st_code, headcount, assign, cycle_sec::float8 as cycle_sec, status, note, version_id, updated_at

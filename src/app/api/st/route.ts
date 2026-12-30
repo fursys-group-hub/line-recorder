@@ -14,7 +14,7 @@ export async function GET() {
       )
       select i.st_code, i.kind, i.name, i.line, i.product_codes, i.series, i.video_url,
              l.version_no, l.status,
-             (select coalesce(sum(sec),0)::float8 from st_element e where e.version_id = l.version_id) as w,
+             (select coalesce(sum(sec) filter (where not lot),0)::float8 from st_element e where e.version_id = l.version_id) as w,
              (select count(*)::int from st_element e where e.version_id = l.version_id) as n,
              (select coalesce(json_agg(json_build_object('headcount', b.headcount, 'cycle_sec', b.cycle_sec::float8, 'status', b.status, 'stale', b.version_id is distinct from l.version_id) order by b.headcount), '[]')
                 from st_balance b where b.st_code = i.st_code) as balances,

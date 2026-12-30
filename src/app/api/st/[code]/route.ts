@@ -36,9 +36,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
     if ('product_codes' in b) set('product_codes', Array.from(new Set(list(b.product_codes, true).filter(s => /^[A-Z0-9-]{2,40}$/.test(s)))))
     if ('series' in b) set('series', list(b.series))
     if ('line' in b) set('line', b.line ? String(b.line).slice(0, 40) : null)
-    for (const k of ['prep_sec', 'lot_qty'] as const) if (k in b) {
+    for (const k of ['lot_qty'] as const) if (k in b) {
       const v = b[k] === '' || b[k] == null ? null : Number(b[k])
-      if (v != null && (!Number.isFinite(v) || v < 0 || v > 1e6)) return NextResponse.json({ ok: false, error: '준비시간·로트 수량은 0 이상 숫자로 넣어 주세요' }, { status: 400 })
+      if (v != null && (!Number.isFinite(v) || v < 0 || v > 1e6)) return NextResponse.json({ ok: false, error: '로트 수량은 0 이상 숫자로 넣어 주세요' }, { status: 400 })
       set(k, v)
     }
     if ('note' in b) set('note', b.note ? String(b.note).slice(0, 2000) : null)

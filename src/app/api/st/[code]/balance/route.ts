@@ -16,7 +16,8 @@ export async function PUT(req: NextRequest, { params }: { params: { code: string
     const v = await pool.query(`select version_id from st_version where st_code = $1 order by version_no desc limit 1`, [code])
     if (!v.rows.length) return NextResponse.json({ ok: false, error: '요소작업이 없어요' }, { status: 400 })
     const vid = v.rows[0].version_id
-    const secs: number[] = (await pool.query(`select sec::float8 as sec from st_element where version_id = $1 order by seq`, [vid])).rows.map(r => r.sec)
+    const secs: number[] = (await pool.query(`select (case when lot then 0 else sec end)::float8 as sec from st_element  -- 로트 작업은 C/T에서 뺌
+       where version_id = $1 order by seq`, [vid])).rows.map(r => r.sec)
     if (assign.length !== secs.length || assign.some(a => !Number.isInteger(a) || a < 1 || a > n))
       return NextResponse.json({ ok: false, error: '배정이 요소작업과 맞지 않아요. 화면을 새로 고쳐 주세요' }, { status: 400 })
     const load = Array(n).fill(0)

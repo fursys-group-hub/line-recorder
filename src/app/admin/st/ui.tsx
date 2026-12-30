@@ -4,7 +4,7 @@ import { Field, SearchSelect, TextBox, optsOf, lineGroup } from '../filters'
 import { balance, crewCycle, isCustomCode, parseVideos } from '@/lib/st'
 
 // ───────────────────────── 공통 ─────────────────────────
-export type El = { seq?: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null; value_class?: string | null; diff?: number[] | null; diff_note?: string | null; clip?: number[] | null }
+export type El = { seq?: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null; value_class?: string | null; diff?: number[] | null; diff_note?: string | null; clip?: number[] | null; lot?: boolean }
 
 // 조립 난이도 (조립난이도 분석 v3, 재질 제외): 요소작업마다 5항목 1~5, 0 = 판단 못 함
 const DIFF = [
@@ -50,7 +50,7 @@ function DiffCell({ d, note }: { d?: number[] | null; note?: string | null }) {
 export type Bal = { headcount: number; assign: number[]; cycle_sec: number | null; status: string; note: string | null; version_id: number; updated_at: string }
 export type St = {
   st_code: string; kind: string; name: string | null; line: string | null; line_code: string | null; product_codes: string[]; series: string[]
-  crew: number[][] | null; video_url: string | null; note: string | null; allowance_pct: number; prep_sec?: number | null; lot_qty?: number | null
+  crew: number[][] | null; video_url: string | null; note: string | null; allowance_pct: number; lot_qty?: number | null
   version: { version_id: number; version_no: number; status: string; method: string | null; source: string | null; reason: string | null; created_at: string } | null
   elements: El[]; balances: Bal[]
 }
@@ -66,15 +66,18 @@ export async function api(url: string, method = 'GET', body?: any) {
     .then(r => r.json()).catch(() => null)
   return r ?? { ok: false, error: '연결 실패' }
 }
-export const W = (els: El[]) => els.reduce((s, e) => s + e.sec, 0)
-/** 로트당 준비작업을 개당으로 나눈 초 (준비시간 ÷ 로트 수량) — 개당 공수에 더함 */
-export const prepPer = (st: Pick<St, 'prep_sec' | 'lot_qty'>) => st.prep_sec && st.lot_qty ? st.prep_sec / st.lot_qty : 0
+/** 개당 작업 시간 (로트 작업 = 로트마다 한 번 → C/T·정미 W에서 뺌) */
+export const cyc = (e: El) => e.lot ? 0 : e.sec
+export const W = (els: El[]) => els.reduce((s, e) => s + cyc(e), 0)
+/** 로트 작업 합계 ÷ 로트 수량 = 개당 준비 초 — 개당 공수에 더함 (로트 수량을 안 넣으면 1개로 봄) */
+export const lotSum = (els: El[]) => els.reduce((s, e) => s + (e.lot ? e.sec : 0), 0)
+export const prepPer = (st: Pick<St, 'elements' | 'lot_qty'>) => lotSum(st.elements) / (st.lot_qty || 1)
 /** 편성안 요약 (요소작업 시간 기준으로 다시 계산) */
 export function balInfo(st: St, b: Bal) {
   const n = b.headcount
   const ok = b.assign.length === st.elements.length
   const load = Array(n).fill(0)
-  if (ok) b.assign.forEach((a, i) => { load[a - 1] += st.elements[i].sec })
+  if (ok) b.assign.forEach((a, i) => { load[a - 1] += cyc(st.elements[i]) })
   const ct = ok ? Math.max(...load) : (b.cycle_sec ?? 0)
   return { n, ct, std: ct * (1 + (st.allowance_pct || 0) / 100), manSec: ct * n * (1 + (st.allowance_pct || 0) / 100) + prepPer(st), stale: !ok || b.version_id !== st.version?.version_id }
 }
@@ -137,7 +140,7 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
   useEffect(() => { load('') }, [code])
   const [useF, setUseF] = useState<string | null>(null)   // 색상 거르기: 사용 / 개발 / 단종 / 전체 (처음엔 '사용' 색상이 있으면 사용)
   if (!d) return <div className="bg-white rounded-xl p-5 shadow-sm text-sm text-gray-400">불러오는 중…</div>
-  if (!d.ok) return <div className="bg-white rounded-xl p-5 shadow-sm text-sm text-red-500">{d.error ?? '불러오지 못했어요'}</div>
+  if (!d.ok) return d.needsMigration ? <Setup onDone={() => load('')} /> : <div className="bg-white rounded-xl p-5 shadow-sm text-sm text-red-500">{d.error ?? '불러오지 못했어요'}</div>
   const assembly: St[] = d.assembly, procSt: St[] = d.procSt, records: Rec[] = d.records
   const lineRows = d.procs.filter((p: any) => p.kind === '라인'), procRows = d.procs.filter((p: any) => p.kind === '공정')
   // 도장·쇼트 라인·공정은 설비라 ST 대상 아님 (no_st)
@@ -455,7 +458,7 @@ export function Editor({ code, onClose }: { code: string; onClose: () => void })
             <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg ${tab === k ? 'bg-indigo-500 text-white' : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>)}
         </div>
         <div className="p-5">
-          {!d ? <p className="text-sm text-gray-400">불러오는 중…</p> : !d.ok ? <p className="text-sm text-red-500">{d.error}</p> : (
+          {!d ? <p className="text-sm text-gray-400">불러오는 중…</p> : !d.ok ? (d.needsMigration ? <Setup onDone={load} /> : <p className="text-sm text-red-500">{d.error ?? '불러오지 못했어요'}</p>) : (
             tab === 'bal' ? <Balancer st={d.st} onSaved={load} onDirty={setDirty} />
               : tab === 'els' ? <ElementsEditor key={d.st.version?.version_id} st={d.st} onDirty={setDirty} onSaved={() => { load(); setDirty(false); setTabRaw('bal') }} />
                 : tab === 'ai' ? <AiTab st={d.st} onApplied={load} />
@@ -475,12 +478,12 @@ export function Editor({ code, onClose }: { code: string; onClose: () => void })
 function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDirty: (d: boolean) => void }) {
   const els = st.elements
   const k = 1 + (st.allowance_pct || 0) / 100
-  const auto = (m: number) => { const g = balance(els.map(e => e.sec), m); const a = Array(els.length).fill(1); g.forEach(([s, t], i) => { for (let j = s; j < t; j++) a[j] = i + 1 }); return a }
+  const auto = (m: number) => { const g = balance(els.map(cyc), m); const a = Array(els.length).fill(1); g.forEach(([s, t], i) => { for (let j = s; j < t; j++) a[j] = i + 1 }); return a }
   // 요소작업 탭의 작업자(WP) 번호: 같은 번호 = 같은 사람. 번호 종류 수가 기본 인원
   const wps = Array.from(new Set(els.map(e => e.wp_no ?? 1))).sort((a, b) => a - b)
   const byWp = () => els.map(e => wps.indexOf(e.wp_no ?? 1) + 1)
   const pickInit = (m: number) => { const s = st.balances.find(b => b.headcount === m); return s && s.assign.length === els.length ? s.assign : m === wps.length ? byWp() : auto(m) }
-  const [n, setN] = useState(() => st.balances.find(b => b.status === '확정')?.headcount ?? (st.crew?.length ? crewCycle(els.map(e => ({ sec: e.sec, wp: e.wp_no })), st.crew).n : wps.length))
+  const [n, setN] = useState(() => st.balances.find(b => b.status === '확정')?.headcount ?? (st.crew?.length ? crewCycle(els.map(e => ({ sec: cyc(e), wp: e.wp_no })), st.crew).n : wps.length))
   const [assign, setAssign] = useState<number[]>(() => pickInit(n))
   const [note, setNote] = useState(() => st.balances.find(b => b.headcount === n)?.note ?? '')
   const [msg, setMsg] = useState('')
@@ -491,7 +494,7 @@ function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
   if (!els.length) return <p className="text-sm text-gray-400">요소작업이 없어요. '요소작업' 탭에서 먼저 넣어 주세요.</p>
   const saved = st.balances.find(b => b.headcount === n)
   const nn = Math.min(n, els.length)
-  const load = Array(nn).fill(0); assign.forEach((a, i) => { if (a <= nn) load[a - 1] += els[i].sec })
+  const load = Array(nn).fill(0); assign.forEach((a, i) => { if (a <= nn) load[a - 1] += cyc(els[i]) })
   const ct = Math.max(...load), w = W(els)
   const move = (i: number, dir: number) => setAssign(a => a.map((x, j) => j === i ? Math.min(nn, Math.max(1, x + dir)) : x))
   async function save(status: '초안' | '확정') {
@@ -520,7 +523,7 @@ function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
         {els.length === 1 && <p className="text-xs text-amber-700 mt-2">요소작업이 1개뿐이라 1인만 가능해요. 다인원 편성은 '요소작업' 탭에서 작업을 세분화한 뒤 해요.</p>}
         <p className="text-xs text-gray-400 mt-2">처음 보이는 인원·편성은 '요소작업' 탭의 작업자(WP) 번호 기준이에요 (지금 {wps.length}명). 요소작업을 추가해도 작업자(WP) 번호가 같으면 인원은 늘지 않아요.</p>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mt-3 text-sm">
-          {[['정미 C/T', `${f1(ct)}초`], [`표준 C/T (여유율 ${st.allowance_pct || 0}%)`, `${f1(ct * k)}초`], ['시간당 (표준)', ct ? `${f1(3600 / (ct * k))}개` : '—'], [prepPer(st) ? `개당 공수 (표준 + 준비 ${f1(prepPer(st))})` : '개당 공수 (표준)', `${f1(ct * nn * k + prepPer(st))}초`], ['L/B 효율', ct ? `${(w / (ct * nn) * 100).toFixed(1)}%` : '—']].map(([l, v]) =>
+          {[['정미 C/T', `${f1(ct)}초`], [`표준 C/T (여유율 ${st.allowance_pct || 0}%)`, `${f1(ct * k)}초`], ['시간당 (표준)', ct ? `${f1(3600 / (ct * k))}개` : '—'], [prepPer(st) ? `개당 공수 (표준 + 로트 ${f1(prepPer(st))})` : '개당 공수 (표준)', `${f1(ct * nn * k + prepPer(st))}초`], ['L/B 효율', ct ? `${(w / (ct * nn) * 100).toFixed(1)}%` : '—']].map(([l, v]) =>
             <div key={l} className="bg-gray-50 rounded-lg px-3 py-2"><div className="text-xs text-gray-500">{l}</div><div className="font-semibold tabular-nums">{v}</div></div>)}
         </div>
       </div>
@@ -535,7 +538,7 @@ function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
                 <li key={i} className="flex items-center gap-1">
                   <button disabled={s === 0} onClick={() => move(i, -1)} className="text-gray-400 hover:text-gray-900 disabled:opacity-20" title="앞 작업자로">◀</button>
                   <span className="flex-1 min-w-0"><span className="text-gray-400">{i + 1}.</span> {e.element_name}</span>
-                  <span className="tabular-nums text-gray-500">{f1(e.sec)}</span>
+                  <span className="tabular-nums text-gray-500">{e.lot ? <span className="text-amber-700" title="로트 작업 — C/T에서 빼고 개당 공수에 ÷ 로트 수량으로 더함">로트 {f1(e.sec)}</span> : f1(e.sec)}</span>
                   <button disabled={s === nn - 1} onClick={() => move(i, 1)} className="text-gray-400 hover:text-gray-900 disabled:opacity-20" title="뒤 작업자로">▶</button>
                 </li>))}
             </ul>
@@ -585,7 +588,7 @@ function LobChart({ els, assign, load, ct, avg }: { els: El[]; assign: number[];
               <div className="absolute left-0 right-0 text-[11px] text-center tabular-nums text-gray-700 font-medium bg-white/80" style={{ bottom: L / top * H + 2 }}>{f1(L)}</div>
               {ct - L > 0.05 && <div className="border border-dashed border-gray-300 rounded-t" style={{ height: (ct - L) / top * H }} title={`${s + 1}번 대기 ${f1(ct - L)}초`} />}
               <div className="flex flex-col-reverse gap-[2px]">
-                {els.map((e, i) => assign[i] !== s + 1 || !e.sec ? null : (
+                {els.map((e, i) => assign[i] !== s + 1 || !cyc(e) ? null : (
                   <div key={i} className="w-full first:rounded-b-none last:rounded-t" style={{ height: Math.max(1, e.sec / top * H - 2), background: (VC[e.value_class ?? ''] ?? VC['']).color }}
                     title={`${i + 1}. ${e.element_name} — ${f1(e.sec)}초${e.value_class ? ` (${e.value_class})` : ''}`} />))}
               </div>
@@ -657,10 +660,10 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
           </div>
           <div className="px-3 py-1.5 text-[11px] text-gray-400">구간이 끝나면 멈춰요 · 다른 구간을 누르면 바로 바뀌어요</div>
         </div>)}
-      <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 순서: 맨 앞 번호를 고르면 그 자리로 옮겨요 (새로 추가한 요소작업을 맨 위로 올릴 때 1). 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 확정했던 인원별 편성은 '요소작업 바뀜 — 다시 확정'으로 표시돼요 (오늘 현황에도 떠요).</p>
+      <p className="text-xs text-gray-500">작업자(WP): 같은 번호의 요소작업은 같은 사람이 해요 (1 = 1번 작업자). 새 요소작업은 바로 위 줄의 번호를 이어받아서 인원이 늘지 않아요. 세분화: '나누기'로 한 작업을 둘로 쪼개고 이름·시간을 고쳐요. 순서: 맨 앞 번호를 고르면 그 자리로 옮겨요 (새로 추가한 요소작업을 맨 위로 올릴 때 1). 로트: 로트마다 한 번 하는 작업(철물 준비·대포장 개봉 등)은 체크하면 C/T에서 빠지고 개당 공수에 시간 ÷ 로트 수량으로 더해져요. 측정값을 누르면 그 회차를 빼고 평균을 다시 내요(이상 회차 제외). 저장하면 새 버전이 되고, 확정했던 인원별 편성은 '요소작업 바뀜 — 다시 확정'으로 표시돼요 (오늘 현황에도 떠요).</p>
       <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '영상 구간', '측정값 (누르면 제외)', '정미(초)', '난이도 H·방·A·Hd·치 (1~5)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}{h.startsWith('난이도') && <DiffHelp />}</th>)}</tr></thead>
+          <thead className="text-xs text-gray-500 bg-gray-50"><tr>{['순서', '작업자(WP)', '구간명', '요소작업', '영상 구간', '측정값 (누르면 제외)', '정미(초)', '로트', '난이도 H·방·A·Hd·치 (1~5)', ''].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}{h.startsWith('난이도') && <DiffHelp />}</th>)}</tr></thead>
           <tbody>
             {rows.map((e, i) => (
               <tr key={i} className="border-t border-gray-100">
@@ -675,6 +678,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
                   : <span className="text-gray-300">—</span>}</td>
                 <td className="px-2 py-1 text-xs whitespace-nowrap">{e.meas.map((m, k) => <button key={k} onClick={() => toggle(i, k)} className={`mr-1 px-1 rounded ${e.meas_excluded[k] ? 'line-through text-gray-300' : 'hover:bg-gray-100'}`}>{f1(m)}</button>)}</td>
                 <td className="px-1 py-1"><input type="number" step="0.1" min={0} value={e.sec} onChange={ev => upd(i, { sec: Number(ev.target.value), meas: [Number(ev.target.value)], meas_excluded: [false] })} className="w-20 border border-gray-200 rounded px-1 py-0.5 text-right" /></td>
+                <td className="px-2 py-1 text-center"><input type="checkbox" checked={!!e.lot} onChange={ev => upd(i, { lot: ev.target.checked })} title="로트마다 한 번 하는 작업 (예: 철물 준비·대포장 개봉) — C/T에서 빼고 개당 공수에 ÷ 로트 수량으로 더해요" /></td>
                 <td className="px-1 py-1 whitespace-nowrap" title={diffTip(e.diff ?? [0, 0, 0, 0, 0], e.diff_note)}>
                   {DIFF.map((x, k) => { const v = e.diff?.[k] ?? 0; return (
                     <select key={k} value={v} onChange={ev => upd(i, { diff: DIFF.map((_, j) => j === k ? Number(ev.target.value) : e.diff?.[j] ?? 0) })} title={x.k}
@@ -693,7 +697,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
         </table>
         <div className="p-2 flex justify-between items-center text-sm">
           <button onClick={() => setRows(r => [...r, { wp_no: r[r.length - 1]?.wp_no ?? 1, wp_name: r[r.length - 1]?.wp_name ?? null, element_name: '새 요소작업', sec: 0, meas: [0], meas_excluded: [false], waste: null }])} className="border border-dashed border-gray-300 rounded-lg px-3 py-1 text-gray-600">+ 요소작업 추가</button>
-          <span className="tabular-nums">{(() => { const a = rows.map(e => diffAvg(e.diff)).filter((x): x is number => x != null); return a.length ? <span className="mr-3 text-gray-600" title="요소작업별 난이도 평균의 평균 · 평균 3 이상 = 어려운 요소작업">난이도 평균 <b>{(a.reduce((x, y) => x + y, 0) / a.length).toFixed(1)}</b> · 어려운 요소 <b className="text-red-700">{a.filter(x => x >= 3).length}</b>개</span> : null })()}정미 합계 W <b>{f1(W(rows))}초</b> (기존 {f1(W(st.elements))}초)</span>
+          <span className="tabular-nums">{(() => { const a = rows.map(e => diffAvg(e.diff)).filter((x): x is number => x != null); return a.length ? <span className="mr-3 text-gray-600" title="요소작업별 난이도 평균의 평균 · 평균 3 이상 = 어려운 요소작업">난이도 평균 <b>{(a.reduce((x, y) => x + y, 0) / a.length).toFixed(1)}</b> · 어려운 요소 <b className="text-red-700">{a.filter(x => x >= 3).length}</b>개</span> : null })()}정미 합계 W <b>{f1(W(rows))}초</b> (기존 {f1(W(st.elements))}초){lotSum(rows) > 0 && <> · 로트 작업 <b className="text-amber-700">{f1(lotSum(rows))}초</b> ÷ {st.lot_qty || 1}개 = 개당 {f1(lotSum(rows) / (st.lot_qty || 1))}초{!st.lot_qty && <span className="text-red-600"> (로트 수량은 [단품 묶음·설정]에서)</span>}</>}</span>
         </div>
       </div>
       <div className="bg-white rounded-xl p-4 shadow-sm flex gap-2 items-center flex-wrap">
@@ -714,7 +718,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
 }
 
 function Settings({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDirty: (d: boolean) => void }) {
-  const init = () => ({ name: st.name ?? '', product_codes: st.product_codes.join(', '), series: st.series.join(', '), line: st.line ?? '', video_url: st.video_url ?? '', allowance_pct: String(st.allowance_pct ?? 0), prep_sec: st.prep_sec != null ? String(st.prep_sec) : '', lot_qty: st.lot_qty != null ? String(st.lot_qty) : '', note: st.note ?? '' })
+  const init = () => ({ name: st.name ?? '', product_codes: st.product_codes.join(', '), series: st.series.join(', '), line: st.line ?? '', video_url: st.video_url ?? '', allowance_pct: String(st.allowance_pct ?? 0), lot_qty: st.lot_qty != null ? String(st.lot_qty) : '', note: st.note ?? '' })
   const [f, setF] = useState(init)
   useEffect(() => { setF(init()) }, [st])   // 저장 후 다시 불러온 값으로 맞춤
   const isDirty = JSON.stringify(f) !== JSON.stringify(init())
@@ -738,9 +742,8 @@ function Settings({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
         {st.kind === '라인 조립' && <CandidatePicker st={st} value={f.product_codes} onChange={v => setF({ ...f, product_codes: v })} />}
         {st.kind === '라인 조립' && inp('series', '(보조) 시리즈로도 연결 — 단품코드 묶음에 없으면 시리즈표로 찾음', '예: Vesto')}
         {inp('allowance_pct', `${st.line ?? '라인'} 여유율 %`)}
-        {inp('prep_sec', '로트당 준비시간 (초) — 예: 철물 책상 위 준비, 로트마다 1번', '예: 180')}
-        <div>{inp('lot_qty', '로트 수량 (개)', '예: 100')}
-          {Number(f.prep_sec) > 0 && Number(f.lot_qty) > 0 && <p className="text-xs text-indigo-700 mt-1">개당 준비 {f1(Number(f.prep_sec) / Number(f.lot_qty))}초 → 개당 공수에 더해요</p>}</div>
+        <div>{inp('lot_qty', '로트 수량 (개) — 요소작업에서 \'로트\'로 체크한 작업을 이 수량으로 나눠요', '예: 100')}
+          {lotSum(st.elements) > 0 && <p className="text-xs text-indigo-700 mt-1">로트 작업 {f1(lotSum(st.elements))}초 ÷ {Number(f.lot_qty) > 0 ? Number(f.lot_qty) : 1}개 = 개당 {f1(lotSum(st.elements) / (Number(f.lot_qty) > 0 ? Number(f.lot_qty) : 1))}초 → 개당 공수에 더해요</p>}</div>
         {inp('video_url', '대표 작업 영상 (유튜브)', 'https://youtu.be/…', true)}
         {inp('note', '메모', '', true)}
       </div>
@@ -1238,6 +1241,7 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
   const [names, setNames] = useState<Record<string, string>>({})
   const [vcs, setVcs] = useState<Record<string, string>>({})      // 가치(VA/BVA/NVA) 고친 값
   const [secs, setSecs] = useState<Record<string, string>>({})    // 평균(초) 대신 직접 넣은 값
+  const [lots, setLots] = useState<Record<string, boolean>>({})   // 로트마다 한 번 하는 작업
   const [drop, setDrop] = useState<Record<string, boolean>>({})
   const [status, setStatus] = useState('측정'); const [msg, setMsg] = useState('')
   const dur = (r: AiRow) => Math.round((r.end_sec - r.start_sec) * 10) / 10
@@ -1263,9 +1267,9 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
     const own = secs[key(t)], o = own != null && own.trim() !== '' && Number(own) >= 0 ? Math.round(Number(own) * 10) / 10 : null   // 직접 넣은 초가 있으면 그 값
     const meas = o != null ? [o] : vals.length ? vals : [dur(t)]
     return { wp_no: t.wp_no, wp_name: t.wp_name, element_name: (names[key(t)] ?? t.element_name).trim(), sec: o ?? avg, meas, meas_excluded: meas.map(() => false), waste: t.waste === '-' ? null : t.waste,
-      value_class: vcs[key(t)] ?? t.value_class, note: t.note, diff: t.diff ?? null, diff_note: t.diff_note ?? null, clip: [t.start_sec, t.end_sec] }
+      value_class: vcs[key(t)] ?? t.value_class, note: t.note, diff: t.diff ?? null, diff_note: t.diff_note ?? null, clip: [t.start_sec, t.end_sec], lot: !!lots[key(t)] }
   })
-  const W2 = elements.reduce((s, e) => s + e.sec, 0)
+  const W2 = W(elements)
   async function apply() {
     if (!confirm(`요소작업 ${elements.length}개(정미 W ${f1(W2)}초)를 새 버전으로 저장할까요?\n기존 버전은 이력에 남아요.`)) return
     setMsg('저장 중…')
@@ -1309,7 +1313,7 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
         <div className="px-4 pt-3 text-xs text-gray-500">기준 {base}회차의 요소작업 목록으로 만들고, 체크한 회차의 시간을 평균내요 (규칙 ①). <span className="text-amber-600">주황색 줄그은 값</span>은 AI가 그 회차를 다른 범위로 묶어 기준과 50% 넘게 달라 평균에서 뺐어요. 시각을 누르면 영상이 그 장면부터 재생돼요. 이름은 바로 고칠 수 있고, 빼고 싶은 줄은 체크를 풀어요.</div>
         <table className="w-full text-sm mt-2">
           <thead className="text-xs text-gray-500 bg-gray-50"><tr>
-            {['적용', 'WP', '요소작업', '가치', '낭비요소', ...cycles.map(c => `${c}회 (초 · 구간)`), '평균 (초, 고칠 수 있음)', '난이도 H·방·A·Hd·치', '메모'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}{h.startsWith('난이도') && <DiffHelp />}</th>)}
+            {['적용', 'WP', '요소작업', '가치', '낭비요소', ...cycles.map(c => `${c}회 (초 · 구간)`), '평균 (초, 고칠 수 있음)', '로트', '난이도 H·방·A·Hd·치', '메모'].map(h => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}{h.startsWith('난이도') && <DiffHelp />}</th>)}
           </tr></thead>
           <tbody>
             {tmpl.map(t => {
@@ -1330,6 +1334,7 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
                     </td>) })}
                   <td className="px-1 py-1 text-right"><input type="number" step="0.1" min={0} value={secs[k] ?? (el ? String(el.sec) : '')} onChange={e => setSecs({ ...secs, [k]: e.target.value })}
                     title="회차 평균이에요. 직접 고치면 그 값으로 저장돼요 (지우면 다시 평균)" className={`w-16 border rounded px-1 py-0.5 text-right tabular-nums font-semibold ${secs[k] != null && secs[k] !== '' ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200'}`} /></td>
+                  <td className="px-2 py-1 text-center"><input type="checkbox" checked={!!lots[k]} onChange={e => setLots({ ...lots, [k]: e.target.checked })} title="로트마다 한 번 하는 작업 (예: 철물 준비·대포장 개봉) — C/T에서 빼고 개당 공수에 ÷ 로트 수량으로 더해요" /></td>
                   <td className="px-2 py-1"><DiffCell d={t.diff} note={t.diff_note} /></td>
                   <td className="px-2 py-1 text-xs text-gray-500 max-w-xs">{t.note}{t.diff_note && <div className="text-gray-400">난이도: {t.diff_note}</div>}</td>
                 </tr>)
@@ -1337,7 +1342,7 @@ function AiReview({ st, job, onApplied }: { st: St; job: AiJob; onApplied: () =>
           </tbody>
         </table>
         <div className="p-3 flex gap-2 items-center flex-wrap border-t border-gray-100">
-          <span className="text-sm">요소작업 <b>{elements.length}</b>개 · 정미 W <b>{f1(W2)}초</b> <span className="text-gray-400">(지금 v{st.version?.version_no} {f1(st.elements.reduce((s, e) => s + e.sec, 0))}초)</span></span>
+          <span className="text-sm">요소작업 <b>{elements.length}</b>개 · 정미 W <b>{f1(W2)}초</b> <span className="text-gray-400">(지금 v{st.version?.version_no} {f1(W(st.elements))}초)</span>{lotSum(elements) > 0 && <> · 로트 작업 <b className="text-amber-700">{f1(lotSum(elements))}초</b></>}</span>
           <select value={status} onChange={e => setStatus(e.target.value)} className="ml-auto border border-gray-200 rounded-lg px-2 py-2 text-sm">{['추정', '측정'].map(s => <option key={s}>{s}</option>)}</select>
           <button onClick={apply} disabled={job.status === '적용'} className="bg-green-700 text-white rounded-lg px-4 py-2 text-sm disabled:bg-gray-400">{job.status === '적용' ? '적용됨' : '요소작업으로 적용 (새 버전)'}</button>
           {msg && <span className="text-sm text-gray-600 w-full">{msg}</span>}
