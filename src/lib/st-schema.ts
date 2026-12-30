@@ -282,6 +282,10 @@ alter table st_element add column if not exists diff_note text;
 -- 26) 요소작업 영상 구간 [시작초, 완료초] — AI 영상 분석 기준 회차의 구간 (버전 측정 근거 영상 기준)
 alter table st_element add column if not exists clip numeric[];
 
+-- 28) 로트당 준비작업(철물 책상위 준비 등) — 개당 ST에 준비초 ÷ 로트 수량을 더함
+alter table st_item add column if not exists prep_sec numeric;
+alter table st_item add column if not exists lot_qty numeric;
+
 -- 27) 재공 BOM 1레벨 자재 (ERP 통합BOM 조회 결과 보관) — 묶음 관리에서 BOM이 비슷한 재공 추천
 create table if not exists st_wip_bom (
   wip_code   text not null,

@@ -6,7 +6,7 @@ export const NEEDS_MIGRATION = new Set(['42P01', '42703'])
 export type StFull = {
   st_code: string; kind: string; name: string | null; line: string | null; line_code: string | null
   product_codes: string[]; series: string[]; crew: number[][] | null; video_url: string | null; note: string | null
-  allowance_pct: number
+  allowance_pct: number; prep_sec: number | null; lot_qty: number | null
   version: { version_id: number; version_no: number; status: string; method: string | null; source: string | null; reason: string | null; created_at: string } | null
   elements: { seq: number; wp_no: number | null; wp_name: string | null; element_name: string; sec: number; meas: number[]; meas_excluded: boolean[]; waste: string | null; value_class: string | null; note: string | null }[]
   balances: { headcount: number; assign: number[]; cycle_sec: number | null; status: string; note: string | null; version_id: number; updated_at: string }[]
@@ -16,7 +16,7 @@ export type StFull = {
 export async function loadSt(codes: string[]): Promise<StFull[]> {
   if (!codes.length) return []
   const items = (await pool.query(
-    `select i.st_code, i.kind, i.name, i.line, i.line_code, i.product_codes, i.series, i.crew, i.video_url, i.note,
+    `select i.st_code, i.kind, i.name, i.line, i.line_code, i.product_codes, i.series, i.crew, i.video_url, i.note, i.prep_sec::float8 as prep_sec, i.lot_qty::float8 as lot_qty,
             coalesce(s.allowance_pct, 0)::float8 as allowance_pct
      from st_item i left join st_line_setting s on s.line = i.line where i.st_code = any ($1::text[])`, [codes])).rows
   if (!items.length) return []

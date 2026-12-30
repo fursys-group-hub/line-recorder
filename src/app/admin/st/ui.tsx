@@ -50,7 +50,7 @@ function DiffCell({ d, note }: { d?: number[] | null; note?: string | null }) {
 export type Bal = { headcount: number; assign: number[]; cycle_sec: number | null; status: string; note: string | null; version_id: number; updated_at: string }
 export type St = {
   st_code: string; kind: string; name: string | null; line: string | null; line_code: string | null; product_codes: string[]; series: string[]
-  crew: number[][] | null; video_url: string | null; note: string | null; allowance_pct: number
+  crew: number[][] | null; video_url: string | null; note: string | null; allowance_pct: number; prep_sec?: number | null; lot_qty?: number | null
   version: { version_id: number; version_no: number; status: string; method: string | null; source: string | null; reason: string | null; created_at: string } | null
   elements: El[]; balances: Bal[]
 }
@@ -67,6 +67,8 @@ export async function api(url: string, method = 'GET', body?: any) {
   return r ?? { ok: false, error: '연결 실패' }
 }
 export const W = (els: El[]) => els.reduce((s, e) => s + e.sec, 0)
+/** 로트당 준비작업을 개당으로 나눈 초 (준비시간 ÷ 로트 수량) — 개당 공수에 더함 */
+export const prepPer = (st: Pick<St, 'prep_sec' | 'lot_qty'>) => st.prep_sec && st.lot_qty ? st.prep_sec / st.lot_qty : 0
 /** 편성안 요약 (요소작업 시간 기준으로 다시 계산) */
 export function balInfo(st: St, b: Bal) {
   const n = b.headcount
@@ -74,7 +76,7 @@ export function balInfo(st: St, b: Bal) {
   const load = Array(n).fill(0)
   if (ok) b.assign.forEach((a, i) => { load[a - 1] += st.elements[i].sec })
   const ct = ok ? Math.max(...load) : (b.cycle_sec ?? 0)
-  return { n, ct, std: ct * (1 + (st.allowance_pct || 0) / 100), manSec: ct * n * (1 + (st.allowance_pct || 0) / 100), stale: !ok || b.version_id !== st.version?.version_id }
+  return { n, ct, std: ct * (1 + (st.allowance_pct || 0) / 100), manSec: ct * n * (1 + (st.allowance_pct || 0) / 100) + prepPer(st), stale: !ok || b.version_id !== st.version?.version_id }
 }
 
 // ───────────────────────── DB 준비 ─────────────────────────
@@ -247,7 +249,7 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                           // 앱: 생산일지 인원과 같은 인원의 확정 편성 → 다른 확정 → 요소 합(1인)
                           const b = conf.find(x => x.headcount === p.headcount) ?? conf[0]
                           const bi = b ? balInfo(st, b) : null
-                          const ourN = bi ? bi.n : 1, ourSec = bi ? bi.std : W(st.elements) * allow, ourMan = ourSec * ourN
+                          const ourN = bi ? bi.n : 1, ourSec = bi ? bi.std : W(st.elements) * allow, ourMan = ourSec * ourN + prepPer(st)
                           const diff = logMan ? ourMan / logMan - 1 : null
                           const hcChanged = p.headcount != null && ourN !== p.headcount
                           return (
@@ -311,7 +313,7 @@ export function ProductView({ code, onEdit, onChanged }: { code: string; onEdit:
                   const bi = st && bal ? balInfo(st, bal) : null
                   const ourN = st ? (bi ? bi.n : 1) : null
                   const ourSec = st ? (bi ? bi.std : W(st.elements) * (1 + (st.allowance_pct || 0) / 100)) : null
-                  const ourMan = ourSec != null && ourN != null ? ourSec * ourN : null
+                  const ourMan = st && ourSec != null && ourN != null ? ourSec * ourN + prepPer(st) : null
                   const diff = ourMan != null && logMan ? ourMan / logMan - 1 : null
                   const hcChanged = !!(one1 && ourN != null && one1.headcount != null && ourN !== one1.headcount)
                   const nrec = records.filter(r => r.item_code === p.proc_code && r.st_seconds).length
@@ -518,7 +520,7 @@ function Balancer({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
         {els.length === 1 && <p className="text-xs text-amber-700 mt-2">요소작업이 1개뿐이라 1인만 가능해요. 다인원 편성은 '요소작업' 탭에서 작업을 세분화한 뒤 해요.</p>}
         <p className="text-xs text-gray-400 mt-2">처음 보이는 인원·편성은 '요소작업' 탭의 작업자(WP) 번호 기준이에요 (지금 {wps.length}명). 요소작업을 추가해도 작업자(WP) 번호가 같으면 인원은 늘지 않아요.</p>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mt-3 text-sm">
-          {[['정미 C/T', `${f1(ct)}초`], [`표준 C/T (여유율 ${st.allowance_pct || 0}%)`, `${f1(ct * k)}초`], ['시간당 (표준)', ct ? `${f1(3600 / (ct * k))}개` : '—'], ['개당 공수 (표준)', `${f1(ct * nn * k)}초`], ['L/B 효율', ct ? `${(w / (ct * nn) * 100).toFixed(1)}%` : '—']].map(([l, v]) =>
+          {[['정미 C/T', `${f1(ct)}초`], [`표준 C/T (여유율 ${st.allowance_pct || 0}%)`, `${f1(ct * k)}초`], ['시간당 (표준)', ct ? `${f1(3600 / (ct * k))}개` : '—'], [prepPer(st) ? `개당 공수 (표준 + 준비 ${f1(prepPer(st))})` : '개당 공수 (표준)', `${f1(ct * nn * k + prepPer(st))}초`], ['L/B 효율', ct ? `${(w / (ct * nn) * 100).toFixed(1)}%` : '—']].map(([l, v]) =>
             <div key={l} className="bg-gray-50 rounded-lg px-3 py-2"><div className="text-xs text-gray-500">{l}</div><div className="font-semibold tabular-nums">{v}</div></div>)}
         </div>
       </div>
@@ -712,7 +714,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
 }
 
 function Settings({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDirty: (d: boolean) => void }) {
-  const init = () => ({ name: st.name ?? '', product_codes: st.product_codes.join(', '), series: st.series.join(', '), line: st.line ?? '', video_url: st.video_url ?? '', allowance_pct: String(st.allowance_pct ?? 0), note: st.note ?? '' })
+  const init = () => ({ name: st.name ?? '', product_codes: st.product_codes.join(', '), series: st.series.join(', '), line: st.line ?? '', video_url: st.video_url ?? '', allowance_pct: String(st.allowance_pct ?? 0), prep_sec: st.prep_sec != null ? String(st.prep_sec) : '', lot_qty: st.lot_qty != null ? String(st.lot_qty) : '', note: st.note ?? '' })
   const [f, setF] = useState(init)
   useEffect(() => { setF(init()) }, [st])   // 저장 후 다시 불러온 값으로 맞춤
   const isDirty = JSON.stringify(f) !== JSON.stringify(init())
@@ -736,6 +738,9 @@ function Settings({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
         {st.kind === '라인 조립' && <CandidatePicker st={st} value={f.product_codes} onChange={v => setF({ ...f, product_codes: v })} />}
         {st.kind === '라인 조립' && inp('series', '(보조) 시리즈로도 연결 — 단품코드 묶음에 없으면 시리즈표로 찾음', '예: Vesto')}
         {inp('allowance_pct', `${st.line ?? '라인'} 여유율 %`)}
+        {inp('prep_sec', '로트당 준비시간 (초) — 예: 철물 책상 위 준비, 로트마다 1번', '예: 180')}
+        <div>{inp('lot_qty', '로트 수량 (개)', '예: 100')}
+          {Number(f.prep_sec) > 0 && Number(f.lot_qty) > 0 && <p className="text-xs text-indigo-700 mt-1">개당 준비 {f1(Number(f.prep_sec) / Number(f.lot_qty))}초 → 개당 공수에 더해요</p>}</div>
         {inp('video_url', '대표 작업 영상 (유튜브)', 'https://youtu.be/…', true)}
         {inp('note', '메모', '', true)}
       </div>
