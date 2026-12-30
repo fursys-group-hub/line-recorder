@@ -462,7 +462,7 @@ export function Editor({ code, onClose }: { code: string; onClose: () => void })
             tab === 'bal' ? <Balancer st={d.st} onSaved={load} onDirty={setDirty} />
               : tab === 'els' ? <ElementsEditor key={d.st.version?.version_id} st={d.st} onDirty={setDirty} onSaved={() => { load(); setDirty(false); setTabRaw('bal') }} />
                 : tab === 'ai' ? <AiTab st={d.st} onApplied={load} />
-                : tab === 'set' ? <Settings st={d.st} onSaved={load} onDirty={setDirty} />
+                : tab === 'set' ? <Settings st={d.st} lotHint={d.lotHint} onSaved={load} onDirty={setDirty} />
                   : <div className="space-y-4"><Records records={d.records} />
                     <table className="w-full text-sm bg-white rounded-lg"><tbody>{d.versions.map((v: any) => (
                       <tr key={v.version_no} className="border-t border-gray-100"><td className="px-2 py-1.5">v{v.version_no}</td><td className="px-2 py-1.5"><Pill s={v.status} /></td>
@@ -717,7 +717,7 @@ function ElementsEditor({ st, onSaved, onDirty }: { st: St; onSaved: () => void;
   )
 }
 
-function Settings({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDirty: (d: boolean) => void }) {
+function Settings({ st, lotHint, onSaved, onDirty }: { st: St; lotHint?: { cnt: number; qty: number; avg: number; source: string } | null; onSaved: () => void; onDirty: (d: boolean) => void }) {
   const init = () => ({ name: st.name ?? '', product_codes: st.product_codes.join(', '), series: st.series.join(', '), line: st.line ?? '', video_url: st.video_url ?? '', allowance_pct: String(st.allowance_pct ?? 0), lot_qty: st.lot_qty != null ? String(st.lot_qty) : '', note: st.note ?? '' })
   const [f, setF] = useState(init)
   useEffect(() => { setF(init()) }, [st])   // 저장 후 다시 불러온 값으로 맞춤
@@ -743,6 +743,9 @@ function Settings({ st, onSaved, onDirty }: { st: St; onSaved: () => void; onDir
         {st.kind === '라인 조립' && inp('series', '(보조) 시리즈로도 연결 — 단품코드 묶음에 없으면 시리즈표로 찾음', '예: Vesto')}
         {inp('allowance_pct', `${st.line ?? '라인'} 여유율 %`)}
         <div>{inp('lot_qty', '로트 수량 (개) — 요소작업에서 \'로트\'로 체크한 작업을 이 수량으로 나눠요', '예: 100')}
+          {lotHint ? <p className="text-xs text-gray-600 mt-1">추천 <b>{Math.max(1, Math.round(lotHint.avg))}개</b> — {lotHint.source} 투입 {lotHint.cnt.toLocaleString()}건 · {Math.round(lotHint.qty).toLocaleString()}개 → 1회 평균 {f1(lotHint.avg)}개
+            {String(Math.max(1, Math.round(lotHint.avg))) !== f.lot_qty && <button onClick={() => setF({ ...f, lot_qty: String(Math.max(1, Math.round(lotHint.avg))) })} className="ml-2 text-indigo-600 underline">넣기</button>}</p>
+            : <p className="text-xs text-gray-400 mt-1">추천 없음 — 이 ST(묶인 {st.kind === '공정' ? '재공' : '단품'})의 생산일지 투입 이력이 없어요</p>}
           {lotSum(st.elements) > 0 && <p className="text-xs text-indigo-700 mt-1">로트 작업 {f1(lotSum(st.elements))}초 ÷ {Number(f.lot_qty) > 0 ? Number(f.lot_qty) : 1}개 = 개당 {f1(lotSum(st.elements) / (Number(f.lot_qty) > 0 ? Number(f.lot_qty) : 1))}초 → 개당 공수에 더해요</p>}</div>
         {inp('video_url', '대표 작업 영상 (유튜브)', 'https://youtu.be/…', true)}
         {inp('note', '메모', '', true)}
@@ -976,7 +979,8 @@ FROM (SELECT 제품코드, 색상, 설비명,
              MAX(생산처) AS 생산처,
              MAX(부품명) AS 부품명,
              COUNT(*)    AS 건수,
-             MAX(생산일) AS 최근생산일
+             MAX(생산일) AS 최근생산일,
+             SUM(생산량) AS 생산량   -- 건수(투입 횟수)와 함께 → 로트 수량 추천
       FROM sidiz.DM_ERP_시디즈_생산일지_가공_PRS0020_M01
       WHERE 사업장코드 = 'PSE'
         AND 생산일 BETWEEN '20261101' AND '20261130'

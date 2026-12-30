@@ -13,7 +13,15 @@ export async function GET(_req: NextRequest, { params }: { params: { code: strin
     const versions = (await pool.query(
       `select version_no, status, method, source, reason, created_at from st_version where st_code = $1 order by version_no desc`, [code])).rows
     const records = await loadRecords([...st.product_codes, st.st_code])
-    return NextResponse.json({ ok: true, st, versions, records })
+    // 로트 수량 추천: 생산일지의 투입 건수·생산량 (올린 기간) → 생산량 ÷ 건수 = 1회 평균 투입량
+    //   공정 ST = 월 가공실적(재공-설비), 조립 ST = 조립 실적(포장실적상세, 묶인 단품)
+    const codes = [st.st_code, ...st.product_codes]
+    const lot = (await pool.query(st.kind === '공정'
+      ? `select sum(cnt)::int as cnt, sum(qty)::float8 as qty from st_wip_equip where wip_code = any ($1::text[]) and cnt > 0 and qty is not null`
+      : `select sum(cnt)::int as cnt, sum(qty)::float8 as qty from st_product_pack where (product_code = any ($1::text[]) or split_part(product_code, '-', 1) = any ($1::text[])) and cnt > 0 and qty is not null`,
+      [codes])).rows[0]
+    const lotHint = lot?.cnt ? { cnt: lot.cnt, qty: lot.qty, avg: lot.qty / lot.cnt, source: st.kind === '공정' ? '월 가공실적' : '조립 실적' } : null
+    return NextResponse.json({ ok: true, st, versions, records, lotHint })
   } catch (e: any) {
     if (NEEDS_MIGRATION.has(e?.code)) return NextResponse.json({ ok: false, needsMigration: true })
     return NextResponse.json({ ok: false, error: '상세 조회 실패' }, { status: 500 })

@@ -67,27 +67,27 @@ export async function GET(req: NextRequest) {
   } catch (e: any) { return fail(e, '조회 실패') }
 }
 
-// 월 가공실적 올리기 (데이터링크 쿼리 결과). body: { file_name, rows: [제품코드, 색상, 설비명, 생산처, 부품명, 건수, 최근생산일][] }
+// 월 가공실적 올리기 (데이터링크 쿼리 결과). body: { file_name, rows: [제품코드, 색상, 설비명, 생산처, 부품명, 건수, 최근생산일, 공정명, 기준인원, 표준시간, 생산량][] }
 // 제품코드는 대부분 단품코드라서, 부품명 = 가공비 재공 이름으로 재공코드를 찾음
 //   ① 그 단품의 재공 중 이름이 같은 것  ② 제품코드가 재공(ASSY)이면 같은 단품을 이루는 형제 재공 중 이름이 같은 것  ③ 없으면 제품코드가 재공이면 그 자체
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const rows: unknown[][] = Array.isArray(body.rows) ? body.rows : []
   if (!rows.length || rows.length > 50000) return NextResponse.json({ ok: false, error: '행이 없거나 5만 행을 넘어요' }, { status: 400 })
-  const c: string[][] = [[], [], [], [], [], [], [], []]
+  const c: string[][] = [[], [], [], [], [], [], [], [], [], []]
   for (const r of rows) {
     const p = String(r?.[0] ?? '').trim().toUpperCase(), eq = String(r?.[2] ?? '').trim()
     if (!p || !eq) continue
     c[0].push(p); c[1].push(eq.slice(0, 100)); c[2].push(String(r?.[3] ?? '').trim().slice(0, 100)); c[3].push(String(r?.[4] ?? '').trim().slice(0, 200))
     const d = String(r?.[6] ?? '').replace(/\D/g, '').slice(0, 8); c[4].push(d.length === 8 ? d : '')
     const n = (v: unknown) => { const x = String(v ?? '').replace(/[,\s]/g, ''); return /^\d+(\.\d+)?$/.test(x) ? x : '' }
-    c[5].push(String(r?.[7] ?? '').trim().slice(0, 100)); c[6].push(n(r?.[8])); c[7].push(n(r?.[9]))
+    c[5].push(String(r?.[7] ?? '').trim().slice(0, 100)); c[6].push(n(r?.[8])); c[7].push(n(r?.[9])); c[8].push(n(r?.[5])); c[9].push(n(r?.[10]))
   }
   const client = await pool.connect()
   try {
     await client.query('begin')
-    await client.query(`create temp table up (p text, equip text, plant text, part text, last text, step text, hc text, sec text) on commit drop`)
-    await client.query(`insert into up select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[])`, c)
+    await client.query(`create temp table up (p text, equip text, plant text, part text, last text, step text, hc text, sec text, cnt text, qty text) on commit drop`)
+    await client.query(`insert into up select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[])`, c)
     const before = (await client.query(`select count(*)::int as n from st_equip`)).rows[0].n
     // 설비: 새 설비 추가, 마지막 실적일 갱신
     const newEq = (await client.query(
@@ -109,11 +109,12 @@ export async function POST(req: NextRequest) {
            (select proc_code from st_proc where proc_code = u.p and kind = '공정')) as wip
        from up u`)
     const linked = await client.query(
-      `insert into st_wip_equip (wip_code, equip, part_name, last_date, step_name, headcount, std_sec)
+      `insert into st_wip_equip (wip_code, equip, part_name, last_date, step_name, headcount, std_sec, cnt, qty)
        select wip, equip, max(part), nullif(max(last), ''),
               (array_agg(nullif(step, '') order by last desc) filter (where step <> ''))[1],
               (array_agg(hc::numeric::int order by last desc) filter (where hc <> ''))[1],
-              (array_agg(sec::numeric order by last desc) filter (where sec <> ''))[1]
+              (array_agg(sec::numeric order by last desc) filter (where sec <> ''))[1],
+              (sum(cnt::numeric) filter (where qty <> '' and cnt <> ''))::int, sum(qty::numeric) filter (where qty <> '' and cnt <> '')
        from m where wip is not null group by wip, equip
        -- 기준인원·표준시간: 더 최근 값이거나, 저장된 값이 비어 있으면 채움 (빈 실적이 먼저 들어와 최근일만 앞서면 영영 못 채우던 문제)
        on conflict (wip_code, equip) do update set part_name = excluded.part_name,
@@ -121,6 +122,8 @@ export async function POST(req: NextRequest) {
          step_name = case when excluded.std_sec is not null and (st_wip_equip.std_sec is null or excluded.last_date >= coalesce(st_wip_equip.last_date, '')) then excluded.step_name else st_wip_equip.step_name end,
          headcount = case when excluded.std_sec is not null and (st_wip_equip.std_sec is null or excluded.last_date >= coalesce(st_wip_equip.last_date, '')) then excluded.headcount else st_wip_equip.headcount end,
          std_sec   = case when excluded.std_sec is not null and (st_wip_equip.std_sec is null or excluded.last_date >= coalesce(st_wip_equip.last_date, '')) then excluded.std_sec else st_wip_equip.std_sec end,
+         -- 투입 건수·생산량: 이번에 올린 기간 값으로 바꿈 (생산량 칸이 없는 예전 쿼리 CSV면 그대로 둠)
+         cnt = coalesce(excluded.cnt, st_wip_equip.cnt), qty = coalesce(excluded.qty, st_wip_equip.qty),
          updated_at = now()`)
     const cnt = (await client.query(
       `select count(*)::int as rows, count(*) filter (where wip is null and not (equip ~ $1))::int as unlinked,

@@ -286,6 +286,9 @@ alter table st_element add column if not exists clip numeric[];
 alter table st_item add column if not exists prep_sec numeric;   -- (안 씀: 요소작업 lot 로 바꿈)
 alter table st_item add column if not exists lot_qty numeric;
 alter table st_element add column if not exists lot boolean not null default false;
+-- 월 가공실적의 투입 건수·생산량 (올린 기간) → 로트 수량 추천 = 생산량 ÷ 건수
+alter table st_wip_equip add column if not exists cnt int;
+alter table st_wip_equip add column if not exists qty numeric;
 
 -- 27) 재공 BOM 1레벨 자재 (ERP 통합BOM 조회 결과 보관) — 묶음 관리에서 BOM이 비슷한 재공 추천
 create table if not exists st_wip_bom (
