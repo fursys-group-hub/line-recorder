@@ -159,6 +159,7 @@ export function parseManual(text: string): AiResult {
     return tidy(j)
   }
   const rows: AiRow[] = []; let summary = ''; const difficulty: AiDiff[] = []
+  let inDiff = false   // '난이도|WP|순번|Human…' 머리글 다음 줄부터는 난이도 줄 (AI가 첫 칸에 '난이도' 대신 1 같은 숫자를 쓰는 경우가 있음)
   for (const raw of t.split(/\r?\n/)) {
     const tr = raw.trim()
     const line = tr.startsWith('|') ? tr.slice(1).replace(/\|$/, '') : tr   // 마크다운 표(| … |)만 양끝 | 를 뗌 — 메모가 빈 줄 끝의 | 는 칸 구분이라 그대로
@@ -166,7 +167,8 @@ export function parseManual(text: string): AiResult {
     if (!line || line.startsWith('#') || /^[-|:\s]+$/.test(line)) continue
     const c = line.split('|').map(x => x.trim())
     const num = (v: string) => Number((v.match(/\d+/) ?? [''])[0])          // 'WP2' · '1회차' 처럼 글자가 붙어도 숫자만
-    if (c[0] === '난이도') {   // 난이도|WP|순번|Human|방향|Align|Handling|치공구|근거
+    if (c[0] === '난이도' && !num(c[1])) { inDiff = true; continue }   // 난이도 머리글
+    if (c[0] === '난이도' || (inDiff && c.length >= 8 && c.length < 11)) {   // 난이도|WP|순번|Human|방향|Align|Handling|치공구|근거
       if (num(c[1]) && num(c[2])) difficulty.push({ wp_no: num(c[1]), seq: num(c[2]), human: num(c[3]), direction: num(c[4]), align: num(c[5]), handling: num(c[6]), tool: num(c[7]), reason: c.slice(8).join(' | ') })
       continue
     }
